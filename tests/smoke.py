@@ -30,12 +30,23 @@ class AppSmokeTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text[:300])
         return response.json()
 
+    @classmethod
+    def has_models(cls):
+        return (
+            (ROOT / "checkpoints/digits.onnx").is_file()
+            and (ROOT / "checkpoints/qwen2.5-1.5b-instruct-q4_k_m.gguf").is_file()
+        )
+
     def test_catalog(self):
         health = self.check_json(self.client.get("/api/health"))
         self.assertEqual(health["status"], "ok")
         self.assertGreaterEqual(len(health["tasks"]), 48)
-        self.assertEqual(health["ready_count"], len(health["tasks"]))
-        self.assertTrue(health["language_model"]["available"])
+        if self.has_models():
+            self.assertEqual(health["ready_count"], len(health["tasks"]))
+            self.assertTrue(health["language_model"]["available"])
+        else:
+            self.assertGreaterEqual(health["ready_count"], 31)
+            self.assertFalse(health["language_model"]["available"])
 
     def test_home(self):
         home = self.client.get("/")
@@ -49,9 +60,13 @@ class AppSmokeTest(unittest.TestCase):
 
     def test_digit(self):
         data = (ROOT / "static/samples/digit.jpg").read_bytes()
-        result = self.check_json(self.client.post(
-            "/api/infer", data={"task": "digits"}, files={"image": ("digit.jpg", data, "image/jpeg")}))
-        self.assertEqual(result["predictions"][0]["label"], "7")
+        response = self.client.post(
+            "/api/infer", data={"task": "digits"}, files={"image": ("digit.jpg", data, "image/jpeg")})
+        if self.has_models():
+            result = self.check_json(response)
+            self.assertEqual(result["predictions"][0]["label"], "7")
+        else:
+            self.assertEqual(response.status_code, 503)
 
     def test_workshop(self):
         url = "/api/workshop/datasets"
