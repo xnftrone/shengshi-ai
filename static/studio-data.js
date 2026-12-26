@@ -161,7 +161,9 @@
     p.models.map(m => option(m.id, describe(m), id)).join('')
   }</select></label>`;
 
+  const hint = window.Studio.hint;
   function open(root, activity, render) {
+    hint(root, '');
     function refresh() { open(root, activity, render); }
     const projects = Object.values(state.projects);
     const p = state.projects[state.active];
@@ -187,6 +189,7 @@
       return;
     }
     const needsModel = activity !== 14;
+    hint(root, p ? '先用手头这组图训练一个模型，就能继续。' : '还没有训练数据。直接载入示例，或先去采集自己的条纹图。');
     main.innerHTML = `<section class="lab-card"><h2>先准备${needsModel ? '训练结果' : '训练集'}</h2>
       <p>${p ? '这组样本还没训练过。' : '本机还没有数据集。'}可以自己完成前置步骤，也可以先跑一次示例。</p>
       <div class="lab-row"><a href="#${p ? 14 : 13}">去${p ? '训练' : '采集与标注'}</a>
@@ -203,14 +206,15 @@
   }
 
   function collect(main, refresh) {
+    hint(main, '');
     let seed = 17;
     while (state.projects[seed]) seed++;
     main.innerHTML = `<section class="lab-card"><h2>收集条纹小图</h2>
-      <p>这是程序原创的 48 × 48 像素图。用同一组号，另一台电脑能生成同样的样本。按条纹更接近竖直还是水平标注，忽略颜色。</p>
+      <p>同一组号能重建同一批图片。默认已有部分标签，你可以直接修改。</p>
       <div class="lab-row"><label>组号 <input id="sd-seed" type="number" min="1" max="9999" value="${seed}" required></label>
         <label><input id="sd-manual" type="checkbox"> 全部自行标注</label>
         <button id="sd-collect">采集 12 张</button></div>
-      <p class="lab-note">每组另留 6 张验证图 V、6 张最终测试图 E 和 6 张作品复查图 W。每张图单独生成宽度、角度、位置与噪声，只有 T 组参与训练。</p>
+
       <div id="sd-draft"></div>
     </section>`;
     const input = $(main, 'seed');
@@ -231,6 +235,7 @@
       labels[2] = 0;
       labels[6] = null;
       if (manual.checked) labels.fill(null);
+      hint(main, '点图片下面的选框改标签，再点「核对标签」。每类至少保留 4 张。');
       const task = manual.checked ? '逐张标注图片。' : '检查初始标签。有一张漏标，一张错标。';
       draft.innerHTML = `<p>S${seed} · ${task}还可以剔除样本，每类至少保留 4 张。</p>
         <div class="sd-set">${images.map((img, i) =>
@@ -242,9 +247,11 @@
       const count = $(main, 'count'), feedback = $(main, 'feedback'), saveBtn = $(main, 'save');
       count.textContent = tally(labels);
       draft.onchange = e => {
+        e.target.removeAttribute('aria-invalid');
         labels[e.target.dataset.index] = e.target.value === '' ? null : +e.target.value;
         count.textContent = tally(labels);
         feedback.textContent = '标签已改动，请再次核对。';
+        hint(main,feedback.textContent);
         saveBtn.disabled = true;
       };
       $(main, 'check').onclick = () => {
@@ -252,7 +259,14 @@
           labels[i] !== -1 && labels[i] !== img.y ? [img.id + ' 和生成方向不符'] : []);
         if ([0, 1].some(y => labels.filter(v => v === y).length < 4)) issues.push('每类至少 4 张');
         feedback.textContent = issues.length ? issues.join('，') + '。错标会让模型把正确图案学成另一类。' : '核对通过。保存后保持样本和标签不变，方便复验。';
+        const wrong = [...draft.querySelectorAll('[data-index]')].filter((field,i) => {
+          const bad = labels[i] !== -1 && labels[i] !== images[i].y;
+          field.setAttribute('aria-invalid', String(bad));
+          return bad;
+        });
         saveBtn.disabled = issues.length > 0;
+        hint(main, feedback.textContent);
+        wrong[0]?.scrollIntoView({block:'center'});
       };
       saveBtn.onclick = () => {
         state.projects[seed] = {seed, labels, models:[]};
@@ -265,9 +279,10 @@
 
   register(13, (root, signal) => open(root, 13, (main, p, refresh) => {
     if (!p) return collect(main, refresh);
+    hint(main, '标签已经锁定。看一眼颜色和方向的关系，再用这组图训练。');
     const images = samples(p.seed, 'T');
     main.innerHTML = `<section class="lab-card"><h2>S${p.seed} 已核对 · ${tally(p.labels)}</h2>
-      <p>所有竖纹都是蓝色，所有横纹都是橙色。遇到蓝色横纹会怎样？用新图试一试。</p>
+      <p>所有竖纹都是蓝色，所有横纹都是橙色。下一课试一张蓝色横纹。</p>
       <div class="sd-set">${images.map((img, i) =>
         `<div>${img.id}${photo(img)}${p.labels[i] === -1 ? '已剔除' : name(p.labels[i])}</div>`).join('')}</div>
       <p class="lab-note">只有保留的 T 图参与训练。V 验证、E 最终测试、W 作品复查各有 6 张独立生成的新图。把组号和剔除的编号告诉同学，就能在另一台电脑重建数据集。</p>
@@ -288,20 +303,20 @@
     const m = currentModel(p, p.selected);
     const imgs = trainSet(p);
     main.innerHTML = `<div class="lab-grid"><section class="lab-card">
-      <h2>从 ${imgs.length} 张 T 图学习</h2>
-      <p>每张图只提取一种特征。颜色看蓝与红的平均差，方向看横向和纵向像素变化的差异。训练时根据标签反复调整权重和偏置，让预测误差变小。</p>
+      <h2>用 ${imgs.length} 张图训练</h2>
+      <p>颜色看蓝和红的差异，方向看条纹横竖。每次只选一种。</p>
       <div class="lab-row"><label>特征<select id="sd-mode">${Object.entries(modes).map(([v, label]) =>
         option(v, label, m?.mode)).join('')}</select></label>
       <label>训练轮数<select id="sd-steps">${[20,60,160].map(v => option(v, v, m?.steps ?? 60)).join('')}</select></label>
       <button id="sd-train">训练并保存</button></div>
-      <p class="lab-note">按组号和训练设置自动保存。相同设置会重开已有模型。</p>
+
       ${m ? `${modelSelect(p, m.id)}
         <div class="lab-result"><strong>训练集答对 ${correct(m, imgs)} / ${imgs.length}</strong>
-        <p>平均损失 0.693 → ${m.loss.toFixed(3)}，越小越贴近已知标签。</p>
-        <p>权重 ${m.weight.toFixed(3)}，偏置 ${m.bias.toFixed(3)}。用特征乘权重再加偏置，经 S 形函数转成 0 到 1 的竖纹分数。</p></div>
+        <details><summary>查看训练参数</summary><p>平均损失 0.693 → ${m.loss.toFixed(3)}，越小越贴近已知标签。</p>
+        <p>权重 ${m.weight.toFixed(3)}，偏置 ${m.bias.toFixed(3)}。训练时反复调整这两个数，让分数更接近标签。</p></details></div>
         <div class="lab-row"><a href="#15">对照验证 →</a><a href="#34">制作作品卡 →</a></div>` : ''}
     </section><section class="lab-card"><h2>试一张训练集外的新图</h2>
-      <p>先试蓝色横纹，再保持角度只改颜色。也可以把角度调到接近 45°，看看哪种模型犹豫了。</p>
+
       <div id="sd-probe"></div></section></div>`;
     $(root, 'train').onclick = () => {
       p.selected = train(p, $(root, 'mode').value, +$(root, 'steps').value).id;
@@ -319,9 +334,9 @@
     <input type="range" min="0" max="90" id="sd-angle" value="${m.probe?.angle ?? 90}"></label></div>
     <div class="lab-row"><div id="sd-img"></div><button id="sd-predict">用 ${m.id} 预测</button></div>
     <div id="sd-answer" aria-live="polite"></div>
-    <label>我的改进实验<textarea id="sd-plan" rows="2" maxlength="500" placeholder="保留轮数，改用……特征，再用……图检查……">${
+    <details id="sd-experiment"><summary>记录预测与改进计划</summary><label>我的改进实验<textarea id="sd-plan" rows="2" maxlength="500" placeholder="保留轮数，改用……特征，再用……图检查……">${
       escape(m.probe?.plan || '')}</textarea></label>
-    <button class="secondary" id="sd-remember" disabled>记录预测与计划</button><span role="status" id="sd-saved"></span>`;
+    <button class="secondary" id="sd-remember" disabled>记录预测与计划</button><span role="status" id="sd-saved"></span></details>`;
     const angle = $(root, 'angle'), ink = $(root, 'ink');
     const remember = $(root, 'remember');
     let img;
@@ -330,6 +345,7 @@
       $(root, 'deg').textContent = angle.value + '°';
       $(root, 'img').innerHTML = photo(img);
       $(root, 'answer').innerHTML = '';
+      hint(root, '点「用 ' + m.id + ' 预测」。0° 是竖纹，90° 是横纹。');
       $(root, 'saved').textContent = '';
       remember.disabled = true;
     }
@@ -339,13 +355,14 @@
       const result = img.y === null ? '45° 是人为分类边界，没有唯一答案。' :
         `实际为${name(img.y)}，${pred === img.y ? '预测正确。' : '发生误判。'}`;
       $(root, 'answer').innerHTML = `<p class="lab-result">竖纹分数 ${pct(score)}，预测为${name(pred)}。${result}
-        分数达到 50% 判竖纹，越接近 50% 越难区分。</p>
+        达到 50% 就判为竖纹。</p>
         <details><summary>复算这次预测</summary>
           <p>${m.mode === 'color' ? '颜色特征取每个像素蓝色减红色的平均值，再除以 100。' :
           '把绿色通道相邻像素的绝对差分别沿横向、纵向加总，记为 X、Y。方向特征为 (X − Y) ÷ (X + Y)。'}</p>
           <p>z ≈ ${img[m.mode].toFixed(3)} × ${m.weight.toFixed(3)} + (${m.bias.toFixed(3)})。
           竖纹分数 = 1 ÷ (1 + e<sup>−z</sup>)，其中 e 约为 2.718。</p>
         </details>`;
+      hint(root, '保持条纹方向不变，只换颜色再预测。结论变了吗？');
       remember.disabled = false;
     }
     angle.oninput = ink.onchange = preview;
@@ -376,7 +393,7 @@
     const baseline = currentModel(p, trial?.first ?? p.selected);
     const alternative = baseline.mode === 'color' ? 'edge' : 'color';
     main.innerHTML = `<section class="lab-card">
-      <h2>只变一个条件</h2><p>从 ${describe(baseline)} 出发，同一批 T 图、同样轮数和学习率，只把特征改成${modes[alternative]}。用 V 选方案，最后才打开 E。</p>
+      <h2>只变一个条件</h2><p>训练图和轮数都不变，只把特征换成${modes[alternative]}。先用验证组（V）选模型，再用测试组（E）检验。</p>
       <div id="sd-trial"></div></section>`;
     const body = $(main, 'trial');
     if (!trial) {
@@ -392,14 +409,17 @@
     }
     const other = currentModel(p, trial.second);
     const v = samples(p.seed, 'V');
-    body.innerHTML = `<h2>V · 验证记录</h2>${evidence(baseline, v)}${evidence(other, v)}
+    hint(root, trial.choice ? '对照验证和测试两次成绩，看看选中的模型在新图上表现如何。' :
+      '展开错例看模型在哪里出错，再选一个模型。测试组只能在选定之后打开。');
+    body.innerHTML = `<div class="lab-result">验证组 · ${modes[baseline.mode]}答对 ${correct(baseline,v)} / 6　·　${modes[other.mode]}答对 ${correct(other,v)} / 6</div>
+      <details><summary>查看两种模型的预测与错例</summary>${evidence(baseline,v)}${evidence(other,v)}</details>
       <div id="sd-decision"></div>`;
     const decision = $(main, 'decision');
     if (!trial.choice) {
       decision.innerHTML = `<form id="sd-choose"><label>根据验证结果选择<select id="sd-choice" required>
         <option value="">请选择模型</option>${[baseline, other].map(m => option(m.id, describe(m))).join('')}</select></label>
         <label>依据<textarea required maxlength="500" rows="2" id="sd-reason" placeholder="V 组各答对几张？哪一类图拉开了差距？"></textarea></label>
-        <p class="lab-note">选择和依据将随本组锁定。看过 E 后若再调参，需要另取一组未见样本。</p>
+        <p class="lab-note">选择将锁定。再改模型，需要换一批新图。</p>
         <button>锁定选择，打开 E 最终测试</button></form>`;
       $(root, 'choose').onsubmit = e => {
         e.preventDefault();
@@ -440,8 +460,9 @@
       return;
     }
     const w = samples(p.seed, 'W');
-    const record = `<p>${preparation(p, m)}</p>${evidence(m, w)}
-      <p>复查方法 · 在「建立条纹图像数据集」采集同一组号，核对并按上面记录剔除图片。在「训练一个条纹分类器」用相同特征与轮数训练，核对权重和偏置，再到「展示我的分类作品」对照 W 编号、预测和分数。模型编号按本机训练顺序生成。</p>`;
+    hint(root, '用图号写出一条证据，再说明哪些情况还没测到，最后保存作品卡。');
+    const record = `${evidence(m, w)}<details><summary>训练参数与复查方法</summary><p>${preparation(p, m)}</p>
+      <p>复查方法 · 在「建立条纹图像数据集」采集同一组号，核对并按上面记录剔除图片。在「训练一个条纹分类器」用相同特征与轮数训练，核对权重和偏置，再到「展示我的分类作品」对照 W 编号、预测和分数。模型编号按本机训练顺序生成。</p></details>`;
     body.innerHTML = `${record}<form id="sd-share">
       <label>能用在哪里？引用图号说明<textarea id="sd-use" required maxlength="500" rows="2">${escape(work.use)}</textarea></label>
       <label>局限与下一步<textarea id="sd-limit" required maxlength="500" rows="2" placeholder="哪张图错了？即使全对，还有哪些情况没测过？">${escape(work.limit)}</textarea></label>
@@ -483,11 +504,11 @@
     const threshold = (id, title, value) => `<label>${title} 拦截门槛<select id="sd-${id}">${
       thresholds.map(t => option(t, t, value)).join('')}</select></label>`;
     root.innerHTML = `<section class="lab-card"><h2>校园收件箱 · 同一批 100 条模拟消息</h2>
-      <p>广告分数达到门槛就拦截。漏报让广告混进收件箱，误报让同学错过通知。每次错误会扣多少分？试着交换两种扣分。</p>
+      <p>漏报：广告混进收件箱。误报：通知被当作广告拦下。</p>
       <div class="lab-row">${threshold('a','A',0.5)}${threshold('b','B',0.7)}
         ${slider('miss','每次漏报扣',10,1)}${slider('false','每次误报扣',10,3)}</div>
       <div id="sd-results" aria-live="polite"></div>
-      <p class="lab-note">准确率 =（正确拦截 + 正确放行）÷ 100。精确率 = 正确拦截 ÷ 所有拦截。召回率 = 正确拦截 ÷ 真实广告。没有拦截时精确率无定义。</p>
+      <details><summary>准确率、精确率和召回率有什么区别？</summary><p class="lab-note">准确率 =（正确拦截 + 正确放行）÷ 100。精确率 = 正确拦截 ÷ 所有拦截。召回率 = 正确拦截 ÷ 真实广告。没有拦截时精确率无定义。</p></details>
       <details><summary>核对 100 条原始记录</summary><div id="sd-raw"></div></details>
     </section>`;
     controls(root, ['a','b','miss','false'], (ta, tb, miss, falseAlarm) => {
@@ -497,14 +518,16 @@
       const inbox = (r, name) => `<figure><figcaption>${name} · 漏掉 ${r.fn} 条广告，误拦 ${r.fp} 条通知</figcaption>
         <div class="mail-map" aria-hidden="true">${r.rows.map(item =>
           `<span class="${item.group}" title="${item.id} · ${groups.find(g => g.key === item.group).label}">${item.group === 'fn' ? '漏' : item.group === 'fp' ? '误' : ''}</span>`).join('')}</div></figure>`;
-      $(root, 'results').innerHTML = `<div class="lab-grid">${inbox(a,'A')}${inbox(b,'B')}</div>
-        <p class="lab-note">每格是一条消息，两个方案按相同顺序排列。浅色格判断正确。调高门槛，找到从「误」变成正确、或从正确变成「漏」的位置。</p>` + table(
+      const expanded = $(root, 'results').querySelector('details[open]');
+      $(root, 'results').innerHTML = `<div class="lab-result">A 扣 ${cost(a)} 分　·　B 扣 ${cost(b)} 分　　${cheaper}</div><div class="lab-grid">${inbox(a,'A')}${inbox(b,'B')}</div>
+        <p class="lab-note">同一个格子是同一条消息。门槛越高，越少消息被拦下。</p><details><summary>核对错误数和扣分计算</summary>` + table(
         ['方案','正确拦截','漏报','误报','正确放行','准确率','精确率','召回率','总扣分'],
         [a,b].map((r,i) => [i ? 'B' : 'A', r.tp, r.fn, r.fp, r.tn, pct(r.accuracy),
           pct(r.precision), pct(r.recall), `${r.fn}×${miss} + ${r.fp}×${falseAlarm} = ${cost(r)}`])) +
         `<p class="lab-result">${a.accuracy === b.accuracy ? '两方案准确率相同。' : '两方案准确率有差异。'}${cheaper}。${
           a.fp !== b.fp ? '想少漏广告与想少错过通知，会选同一方案吗？' : '试试比较 0.5 与 0.7。'
-        }</p>`;
+        }</p></details>`;
+      if (expanded) $(root, 'results').querySelector('details').open = true;
       const label = row => groups.find(g => g.key === row.group).label;
       $(root, 'raw').innerHTML = table(['编号','消息','实际','分数','A','B'],
         a.rows.map((row, i) => [row.id, row.text, row.y ? '广告' : '通知', row.p, label(row), label(b.rows[i])]));
@@ -521,19 +544,20 @@
     const rate = ([right, total]) => right / total;
     const score = pair => `${pair.join('/')}（${pct(rate(pair))}）`;
     root.innerHTML = `<section class="lab-card"><h2>给校园相册选识别模型</h2>
-      <p>两队各带来 100 张照片的模拟成绩。A 答对 ${score(overall(original[0]))}，B 答对 ${score(overall(original[1]))}。先记下你的第一判断。</p>
+      <p>各测 100 张照片，A 答对 <strong>${overall(original[0])[0]}</strong> 张，B 答对 <strong>${overall(original[1])[0]}</strong> 张。</p>
       <div class="lab-row" id="sd-vote"><button>选 A</button><button>选 B</button><button class="secondary">暂时无法判断</button></div>
       <div id="sd-reveal"></div></section>`;
     $(root, 'vote').onclick = e => {
       if (!e.target.matches('button')) return;
       const vote = e.target.textContent;
+      hint(root, '统一照片比例后再看排名。把 B 的额外扣分从 25 调到 29，比较总扣分。');
       $(root, 'vote').hidden = true;
-      $(root, 'reveal').innerHTML = `<p>初选 · ${vote}。现在看分组的答对数 / 样本数。</p>
+      $(root, 'reveal').innerHTML = `<p>初选 · ${vote}。原来的暗光照片占比：A 只有 10%，B 却有 80%。</p><details><summary>对照明亮与暗光照片的成绩</summary>
         ${table(['模型','明亮照片','暗光照片','合计'], original.map(m =>
           [m.id, score(m.light), score(m.dark), score(overall(m))]))}
-        <p>A 的暗光难例只占 10%，B 却有 80%。虽然 B 在两组中都更准，但它遇到的难题更多。下面让两边拿到相同比例的照片。</p>
+        <p>B 在两组内都更准，却遇到了更多难题。</p></details>
         <h2>统一照片比例和计分方法</h2>
-        <p>假设组内正确率不变，共 400 张。每错一次扣 1 分，另给需要额外算力的 B 每批加上固定开销。试着把开销从 25 调到 29。</p>
+        <p>同测 400 张，每错一张扣 1 分。B 更耗算力，整批另扣一笔。</p>
         <div class="lab-row">${slider('light','明亮照片数量',400,240,20)}${slider('fee','B 每批额外扣分',60,25)}</div>
         <div id="sd-balanced" aria-live="polite"></div>
         <p class="lab-note">按组估算答对数 = 该组张数 × 原组正确率。这是按比例推算的结果，真实部署前还应在同一批新照片上实测。</p>`;
@@ -551,9 +575,9 @@
         const winner = penalties[0] === penalties[1] ? '两者扣分相同' :
           (penalties[0] < penalties[1] ? 'A' : 'B') + ' 扣分更少';
         $(root, 'balanced').innerHTML = `<p>给 A 和 B 的同一批照片：明亮 ${light} 张，暗光 ${dark} 张</p>
-          <div class="photo-share" aria-hidden="true"><span style="width:${light/4}%"></span></div>` + table(
-          ['模型',`明亮 ${light} 张答对`,`暗光 ${dark} 张答对`,'共答对','错误数','总扣分'], rows) +
-          `<p class="lab-result">按准确率，B 领先。按总扣分，${winner}。与初选相比，你会改主意吗？</p>`;
+          <div class="photo-share" aria-hidden="true"><span style="width:${light/4}%"></span></div>
+          <div class="lab-result">A 扣 ${penalties[0]} 分　·　B 扣 ${penalties[1]} 分　　${winner}</div>` + table(
+          ['模型',`明亮 ${light} 张答对`,`暗光 ${dark} 张答对`,'共答对','错误数','总扣分'], rows);
       });
     };
   });

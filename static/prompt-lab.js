@@ -15,33 +15,32 @@
   function mount(root, {mode = 0, signal} = {}) {
     const compare = mode === 31;
     const compose = mode === 30;
+    const inClass = compare || compose;
     const instructions = compare
       ? '先生成基准图 A。再固定模型和其余参数，只改变描述或随机种子中的一项。记录你预测会改变的细节。'
       : '先指定主体、场景和画面风格。看过第一张后，找一个没画对的细节，只修改相关的词再试一次。';
     root.innerHTML = `<div class="pl-lab">
       <div class="pl-work">
         <form class="pl-form">
-          <h2>你想画什么？</h2><p>${instructions}</p>
+          ${inClass ? '' : `<h2>你想画什么？</h2><p>${instructions}</p>`}
           <div class="pl-examples" aria-label="填入示例描述"></div>
           <label>发给模型的描述
             <textarea name="prompt" maxlength="320" rows="4" required></textarea>
           </label>
-          <p class="pl-muted">支持自写描述。模型更擅长英文，示例只填入文字。内容在本机处理，请勿填写个人信息。</p>
+          <p class="pl-muted pl-meaning"></p>
           ${compare ? '<label>第二次只改<select name="factor"><option value="seed">随机种子</option><option value="prompt">描述</option></select></label>' : ''}
           <label>随机种子<input type="number" name="seed" value="42" min="0" max="2147483647" required></label>
-          <p class="pl-muted">种子决定初始噪声。即使种子相同，不同设备和推理版本也可能带来差异。</p>
-          <div class="pl-service" role="status">正在检查本机服务…</div>
           <div class="pl-actions">
             <button type="submit">生成图片 A</button>
             <button type="button" class="pl-reset" hidden>重新开始对照</button>
           </div>
           <p class="pl-message" role="status" aria-live="polite"></p>
+          <details><summary>随机种子是什么？</summary><p>种子决定初始噪声，就像作画时的起稿。同一种子便于对比，但设备和推理版本改变也会影响画面。</p></details>
+          <div class="pl-service" role="status">正在检查本机服务…</div>
         </form>
         <section class="pl-view" aria-label="本次生成记录">
           <div class="pl-empty">
-            <span aria-hidden="true">A　→　B</span>
-            <strong>等待第一次生成</strong>
-            <p>生成后可以对照两张图片，分别下载原图和本次实验记录。</p>
+            <strong>图片将在这里显示</strong>
           </div>
           <label class="pl-swipe" hidden>拖动分界线，对齐同一位置看变化（左 A，右 B）
             <input type="range" min="0" max="100" value="50">
@@ -72,14 +71,22 @@
     let busy = false;
     let timer = 0;
     let controller;
+    function meaning() {
+      const index = prompts.findIndex(([, value]) => value === prompt.value.trim());
+      get('.pl-meaning').textContent = ['木桌上的一个红苹果，柔和日光，近景。','木桌上的一把蓝色茶壶，柔和日光，近景。','水彩画：蓝色湖面上有白帆，远处是群山。'][index] ||
+        '模型更擅长英文。描述中请勿填写个人信息。';
+    }
     prompt.value = prompts[0][1];
+    prompt.oninput = meaning;
+    meaning();
     for (const [label, description] of prompts) {
       const btn = text('button', label);
       btn.type = 'button';
-      btn.onclick = () => { prompt.value = description; prompt.focus(); };
+      btn.onclick = () => { prompt.value = description; meaning(); prompt.focus(); };
       examples.append(btn);
     }
     function updateControls() {
+      meaning();
       const fixed = compare && records.length;
       prompt.readOnly = !!fixed && factor.value === 'seed';
       seed.readOnly = !!fixed && factor.value === 'prompt';
@@ -103,6 +110,8 @@
         prompt.value = a.prompt;
       }
       updateControls();
+      if (inClass) window.Studio.hint(root, factor.value === 'seed' ? '种子已自动更换。直接生成 B，画面会有哪些变化？' :
+        '种子已固定。只改描述中的一个词，再生成 B。');
     }
     if (factor) factor.onchange = setFactor;
     function message(content, error = false) {
@@ -132,6 +141,10 @@
       setTimeout(() => URL.revokeObjectURL(url), 30000);
     };
     function showRecords() {
+      if (inClass) window.Studio.hint(root, !records.length ? '' : records.length === 2 ?
+        '拖动分界线看同一位置，左边是 A，右边是 B。' :
+        compare ? '种子已自动更换。直接生成 B，画面会有哪些变化？' :
+        '只改一个细节，例如把 red 换成 green。再生成图片 B。');
       gallery.replaceChildren();
       const swipe = get('.pl-swipe');
       swipe.hidden = !(compose || compare) || records.length !== 2 ||

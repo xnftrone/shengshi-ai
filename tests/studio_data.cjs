@@ -45,9 +45,11 @@ async function check(browser, viewport) {
 
   await page.click('#sd-main a[href="#14"]');
   await click('train');
+  await page.click('.lab-result summary');
   assert.match(await text('.lab-result'), /答对 11 \/ 11[\s\S]*损失 0.693 → 0.[01]/);
   await click('predict');
   assert.match(await text('#sd-answer'), /误判/);
+  await page.click('#sd-experiment summary');
   await page.fill('#sd-plan', '只改特征，再试蓝色横纹');
   await click('remember');
   await page.reload();
@@ -91,6 +93,7 @@ async function check(browser, viewport) {
 
   await page.goto(url + 16);
   const counts = () => page.locator('#sd-results td').allTextContents();
+  await page.click('#sd-results summary');
   assert.match(await text('#sd-results'), /准确率相同。B 扣分较少/);
   assert.deepEqual((await counts()).slice(1,6), ['8','2','4','86','94%']);
   await page.fill('#sd-miss', '4');
@@ -106,7 +109,8 @@ async function check(browser, viewport) {
   await page.fill('#sd-fee', '29');
   assert.match(await text('#sd-balanced'), /137[\s\S]*A 扣分更少/);
   await page.fill('#sd-light', '0');
-  assert.match(await text('#sd-balanced'), /120\/400[\s\S]*160\/400[\s\S]*B 扣分更少/);
+  assert.match(await text('#sd-balanced table'), /120\/400[\s\S]*160\/400/);
+  assert.match(await text('#sd-balanced .lab-result'), /B 扣分更少/);
   await fit();
   assert.deepEqual(errors, []);
   await page.close();

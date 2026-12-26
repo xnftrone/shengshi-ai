@@ -1,5 +1,6 @@
 'use strict';
 (() => {
+  const hint = window.Studio.hint;
   const register = (id, mount) => window.Studio.register(id, (root, signal) => {
     root.classList.add('media-lab');
     mount(root, signal);
@@ -29,7 +30,7 @@
 
   async function request(url, body, signal) {
     const textTask = url.startsWith('/api/courses/');
-    const offline = textTask ? '本机未接通课程文本服务。请使用包含 #52 的版本并检查模型。'
+    const offline = textTask ? '本机未接通课程文本服务。请检查本地模型是否启动，再重试。'
                              : '本机接口未就绪。请先启动课程网站并确认模型已安装。';
     const options = body instanceof FormData ? {body} : {
       headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
@@ -71,21 +72,19 @@
     root.innerHTML = `
       <div class="lab-grid">
         <section class="lab-card">
-          <h2>1　先读图</h2>
-          <label>选择合成通知<select data-condition>
+          <div class="lab-row">
+            <label>图片<select data-condition>
             ${Object.entries(conditions).map(([key, name]) => `<option value="${key}">${name}</option>`).join('')}
           </select></label>
+          <button data-ocr>识别这张图</button></div>
           <canvas class="media-notice" width="740" height="400" aria-label="当前课堂通知"></canvas>
           <details data-reference><summary>核对原文</summary><pre class="media-raw"></pre></details>
-          <p class="lab-note">${extract ? '找出最终时间和新教室。试试遮住地点，看看旧教室会不会被误用。'
-                         : '先猜哪一行最容易漏字。把清晰图和两档模糊图分别送去识别。'}</p>
-          <div class="lab-row"><button data-ocr>识别这张图</button><span class="lab-note">本机 RapidOCR</span></div>
         </section>
         <section class="lab-card">
-          <h2>2　检查识别原文</h2>
-          <p class="lab-note">点选一行，在原图找到对应区域。识别出整行也可能漏掉一个字。</p>
+          <h2>识别结果</h2>
+          <p class="lab-note">点一行，在原图上核对它的位置。</p>
           <div data-lines></div>
-          ${extract ? `<h2>3　问文本模型</h2>
+          ${extract ? `<h2>从文字中提取安排</h2>
             <button data-extract disabled>提取时间和地点</button>
             <p class="lab-note">只发送本次 OCR 文字。文本模型看不到图片。</p>
             <div data-answer></div>` : ''}
@@ -121,8 +120,8 @@
       }
       return `<div class="lab-result"><strong>候选时间　${esc(answer.time || '未知')}</strong><br>
         <strong>候选地点　${esc(answer.location || '未知')}</strong>
-        <p class="lab-note">${esc(answer.source)} · ${esc(answer.model)} 的原答</p>
-        <pre class="media-raw">${esc(answer.raw)}</pre></div>
+        <details><summary>查看模型原答</summary><p class="lab-note">${esc(answer.source)} · ${esc(answer.model)} 的原答</p>
+        <pre class="media-raw">${esc(answer.raw)}</pre></details></div>
         <p class="${warnings.length ? 'lab-warn' : 'lab-note'}">${warnings.join(' ') || '候选字段符合这张通知。请在图上找到对应证据。'}</p>`;
     }
     function summary([key, row]) {
@@ -134,7 +133,7 @@
       showImage();
       $('[data-reference] pre').textContent = image.lines.join('\n');
       const lines = $('[data-lines]');
-      lines.innerHTML = row ? `<p>本图识别到 ${row.ocr.count} 行</p>` : '<p>等待识别当前图片。</p>';
+      lines.innerHTML = row ? `<p>本图识别到 ${row.ocr.count} 行</p>` : '';
       row?.ocr.lines.forEach((line, i) => {
         const btn = document.createElement('button');
         btn.className = 'secondary media-line';
@@ -148,10 +147,16 @@
         if (row.selected === i) showImage(line.box);
         lines.append(btn);
       });
+      hint(root, !row ? (records.size ? '图片已经换好。再点「识别这张图」，对照前一次的结果。' : '') :
+        extract && !row.answer && row.ocr.text ? '先核对教室号，再点「提取时间和地点」。模型只能读到这些文字。' :
+        extract ? (image.room ? '换成「遮住新地点」再试。没有新教室号时，答案还可信吗？' :
+          '核对「请勿前往」这几个字。看见一个教室号，能确定它就是新地点吗？') :
+        select.value === 'clear' ? '把图片换成「强模糊」再识别。除了行数，还要核对每行的字。' :
+        '点一行识别结果，看看原图上哪个字被读错了。');
       if (ask) $('[data-answer]').innerHTML = showAnswer(row?.answer);
       $('[data-log]').innerHTML = records.size ? [...records].map(entry => `<details>
         <summary>${conditions[entry[0]]} · ${entry[1].ocr.count} 行${entry[1].answer ? ' · 已提取' : ''}</summary>
-        <pre class="media-raw">${esc(summary(entry))}</pre></details>`).join('') : '完成一次识别后，在这里并排核对不同输入。';
+        <pre class="media-raw">${esc(summary(entry))}</pre></details>`).join('') : '';
       controls();
     }
     function controls() {
@@ -179,6 +184,8 @@
         }
         status.textContent = current().ocr.text ? '' : '本次没有识别到文字。请改用清晰图或重试。';
         draw();
+        const updated = isText ? $('[data-answer]') : $('[data-lines]');
+        if (matchMedia('(max-width:850px)').matches || isText) updated.scrollIntoView({block:'nearest'});
       } catch (error) {
         if (!signal.aborted) status.textContent = error.message + (current() ? ' 保留上次结果。' : '');
       } finally {
@@ -250,31 +257,31 @@
     const $ = selector => root.querySelector(selector);
     root.innerHTML = `<div class="lab-grid">
       <section class="lab-card">
-        <h2>1　写一个数字</h2>
         <div class="lab-row">
           <label>我想写的数<select data-intent>${paths.map((_, i) => `<option ${i === 7 ? 'selected' : ''}>${i}</option>`).join('')}</select></label>
           <label>识别方法<select data-engine><option value="local">浏览器模板近邻</option></select></label>
         </div>
         <div class="lab-row">
-          <button data-sample class="secondary">载入示例 7</button>
-          <button data-long-start class="secondary">载入起笔很长的 1</button>
+          <button data-sample>载入示例 7</button>
+          <button data-predict>预测并记录</button>
+          <button data-long-start class="secondary">长起笔的 1</button>
           <button data-clear class="secondary">清空画板</button>
         </div>
         <canvas class="media-pad" width="240" height="240" aria-label="数字画板，用鼠标或手指书写"></canvas>
-        <button data-predict>预测并记录</button>
+
         <p class="lab-note" data-engine-note>正在检查本机数字模型…</p>
         <p class="lab-warn" role="status" data-status></p>
       </section>
       <section class="lab-card">
-        <h2>2　对照每次的笔迹和得分</h2>
-        <div data-records>先看第一名是不是你想写的数。再看它和第二名相差多少。两者很接近时，一个小改动就可能让它们交换位置。</div>
+        <h2>识别结果</h2>
+        <div data-records>每次预测会留下笔迹和前两名的得分，方便你比较。</div>
         <details><summary>浏览器怎样比较形状？</summary>
         <p>将笔迹裁去白边，等比例居中到 28 × 28 像素，把每个像素的墨色当作一个数。与下列十个自制模板分别计算余弦相似度，排列出最接近的数字。</p>
         <div class="media-templates"></div>
         <p>即使与某个模板很像，写字的人也可能想写另一个数。试把 1 的起笔横向拉长，再看看第一名。</p></details>
       </section></div>
       <section class="lab-card">
-        <p>如果两次第一名都没变，试试「载入起笔很长的 1」。这个写法和 7 都有一条长横，容易让程序混淆。比较时保持识别方法不变。</p>
+        <p>如果两次第一名都没变，试试「长起笔的 1」。这个写法和 7 都有一条长横，容易让程序混淆。比较时保持识别方法不变。</p>
         ${exportButton}
       </section>`;
     const canvas = $('.media-pad'), engine = $('[data-engine]'), status = $('[data-status]');
@@ -307,16 +314,19 @@
 
     function controls() {
       start.disabled = busy || !dirty;
+      $('[data-sample]').classList.toggle('secondary', dirty || records.length > 0);
       for (const el of [engine, intent, $('[data-sample]'), $('[data-long-start]'), $('[data-clear]')]) el.disabled = busy;
     }
     function reset() {
       const c = canvas.getContext('2d');
       c.fillStyle = 'white'; c.fillRect(0, 0, 240, 240);
       drawing = null; hasInk = dirty = false;
+      hint(root,'');
       status.textContent = '';
       controls();
     }
     function changed() {
+      if (!dirty) hint(root, '点「预测并记录」，看看得分最高的两个数字。');
       hasInk = dirty = true;
       status.textContent = '';
       controls();
@@ -379,11 +389,14 @@
         row.querySelector('img').src = canvas.toDataURL();
         if (!records.length) $('[data-records]').replaceChildren();
         $('[data-records]').prepend(row);
+        if (matchMedia('(max-width:850px)').matches) row.scrollIntoView({block:'nearest'});
         const mark = Math.max(...v) / 2;
         const sketch = Array.from({length: 28}, (_, y) =>
           v.slice(y*28, y*28+28).map(x => x > mark ? '#' : '.').join(''));
         records.push([heading, source, ranking, '笔迹缩略图（28 × 28）', ...sketch].join('\n'));
         dirty = false;
+        hint(root, records.length === 1 ? '在原来的数字上加一笔，再点「预测并记录」。比较前两名的分差。' :
+          '对照最近两次笔迹：是第一名变了，还是分数变了？');
         status.textContent = '';
       } catch (error) {
         if (!signal.aborted) status.textContent = error.message;
@@ -401,15 +414,15 @@
     const $ = selector => root.querySelector(selector);
     root.innerHTML = `
       <section class="lab-card">
-        <h2>1　给同一首诗两种要求</h2>
-        <p>用虚构场景练习。两次都要求四句，每句五个汉字。A 稿只给主题，B 稿再给画面、感受和读者。</p>
-        <div class="lab-grid">
+        <h2>同一个主题，写两首五言小诗</h2>
+
+        <div class="lab-grid poem-fields">
           <label>主题<input data-brief="theme" maxlength="40" value="雨后校园"></label>
           <label>画面<input data-brief="scene" maxlength="120" value="榕树滴水，同学收起蓝伞"></label>
           <label>感受<input data-brief="mood" maxlength="40" value="清新"></label>
           <label>读者<input data-brief="audience" maxlength="40" value="同学"></label>
         </div>
-        <p class="lab-note">生成第一稿后锁定任务单，便于比较。内容只发送到本机课程文本服务。</p>
+
         <div class="lab-row">
           <button data-mode="simple">生成 A · 只给主题</button>
           <button data-mode="detailed" disabled>生成 B · 补充细节</button>
@@ -422,7 +435,7 @@
         <section class="lab-card"><h2>B　补充稿</h2><div data-draft="detailed">等待生成。</div></section>
       </div>
       <section class="lab-card">
-        <h2>2　评一评，亲手改一稿</h2>
+        <h2>选一句，亲手改一稿</h2>
         <p>格式通过只能说明句数和字数符合要求。找出两稿中的景物，再判断用词与画面是否自然。</p>
         <label>能逐字核对的要求<textarea data-criterion rows="2" placeholder="例如，A、B 各有几句？是否写到了榕树和蓝伞？"></textarea></label>
         <label>需要判断的要求与修改依据<textarea data-reason rows="2" placeholder="哪一句最能传达雨后的清新？你想怎么改？"></textarea></label>
@@ -437,11 +450,17 @@
     const status = $('[data-status]'), fields = [...root.querySelectorAll('[data-brief]')];
     let controller = null;
     function controls() {
-      for (const field of fields) field.disabled = !!controller || !!drafts.simple;
+      for (const field of fields) {
+        const theme = field.dataset.brief === 'theme';
+        field.closest('label').hidden = !theme && !drafts.simple;
+        field.disabled = !!controller || (theme ? !!drafts.simple : !!drafts.detailed);
+      }
+      $('[data-mode="detailed"]').hidden = !drafts.simple;
       $('[data-mode="simple"]').disabled = !!controller || !!drafts.simple;
       $('[data-mode="detailed"]').disabled = !!controller || !drafts.simple || !!drafts.detailed;
       cancel.hidden = !controller;
     }
+    controls();
     function showRevision() {
       const raw = revision.value;
       const lines = raw.split(/[，。！？；,!?;\n\r]+/u).map(line => line.trim()).filter(Boolean);
@@ -487,7 +506,9 @@
         base.add(new Option(mode === 'simple' ? 'A · 主题稿' : 'B · 补充稿', mode));
         base.disabled = false;
         if (mode === 'simple') base.onchange();
-        status.textContent = '已保留原答。格式和画面要分别核对。';
+        hint(root, mode === 'simple' ? '看完 A 稿，再补上画面、感受和读者，生成 B 稿。' :
+          '对照两首诗，找出一处更具体的画面。选一稿，亲手改一句。');
+        status.textContent = '';
       } catch (error) {
         if (!signal.aborted) status.textContent = own.signal.aborted ?
           '已取消等待，之前的稿件仍保留。本机若仍忙，请稍后重试。' : error.message;
@@ -518,33 +539,31 @@
     root.innerHTML = `
       <div class="lab-grid">
         <section class="lab-card">
-          <h2>1　说一句或输入文字</h2>
-          <p>目标是倒计时 30 秒。试试两种说法，再删掉时长，看解析器如何处理。</p>
+          <label>给计时器的指令<textarea rows="2" maxlength="500" data-command>${samples[1]}</textarea></label>
+          <button data-parse>解析动作</button>
+          <div class="lab-row">${['30 秒', '半分钟', '缺时长'].map((label, i) =>
+            `<button class="secondary" data-phrase="${i}">文字 · ${label}</button>`).join('')}</div>
           <div class="lab-row">
-            <button data-mic>开始录音</button>
+            <button class="secondary" data-mic>开始录音</button>
             <button data-stop-mic hidden class="secondary">取消录音或识别</button>
           </div>
           <p class="lab-note">点击后才请求麦克风。录音只发送到本机语音接口，不写入实验记录。</p>
           <p data-mic-status role="status"></p>
-          <div class="lab-row">${['30 秒', '半分钟', '缺时长'].map((label, i) =>
-            `<button class="secondary" data-phrase="${i}">文字 · ${label}</button>`).join('')}</div>
           <p data-origin class="lab-note"></p>
-          <label>交给解析器的文字<textarea rows="2" maxlength="500" data-command>${samples[0]}</textarea></label>
-          <button data-parse>解析动作</button>
         </section>
         <section class="lab-card">
-          <h2>2　核对后再执行</h2>
+          <h2>确认后才开始计时</h2>
           <div data-intent class="lab-result" role="status">等你解析指令。</div>
           <p class="media-clock" data-clock>00:00</p>
           <div class="lab-row">
             <button data-execute disabled>确认启动</button>
             <button data-stop-timer class="secondary" disabled>停止计时</button>
           </div>
-          <p>比较你原本说的话、机器转写的原文和解析出的秒数。秒数正确但还没确认时，计时器不会启动。</p>
+          <p>解析只是读懂指令，确认后才执行。</p>
         </section>
       </div>
       <section class="lab-card">
-        <h2>3　定位差异</h2>
+        <h2>对照记录</h2>
         <div data-log></div>
         <p>比较输入途径、转写、解析和执行。使用文字时只能评价解析和执行环节。</p>
         ${exportButton}
@@ -554,7 +573,7 @@
     const start = $('[data-execute]'), stop = $('[data-stop-timer]'), parse = $('[data-parse]');
     let transcript = null, current = null, interval;
     function source() {
-      if (!transcript) return '文字备用 · 没有测试语音识别';
+      if (!transcript) return '文字输入，没有测试语音识别';
       return `${transcript.model} 转写原文「${transcript.text}」${command.value !== transcript.text ? ' · 已人工改字' : ''}`;
     }
     function describe(row) {
@@ -577,6 +596,7 @@
       stopTimer();
       current = null;
       start.disabled = true;
+      hint(root, command.value === samples[1] ? '' : '点「解析动作」，看看这句话能不能被换算成秒数。');
       $('[data-origin]').textContent = source();
       $('[data-intent]').textContent = '等待解析当前文字。';
     }
@@ -617,6 +637,8 @@
       rows.push(current);
       $('[data-intent]').textContent = intent;
       start.disabled = !canStart;
+      if (matchMedia('(max-width:850px)').matches) start.scrollIntoView({block:'nearest'});
+      hint(root, canStart ? '核对秒数再启动。然后试试「缺时长」，看看程序会不会擅自设定时间。' : '补上时长，再点「解析动作」。确认计时器收到的是你想要的秒数。');
       displayRows();
     };
     function tick() {
@@ -626,6 +648,7 @@
     }
     start.onclick = () => {
       if (!current?.seconds) return;
+      hint(root, '计时器正在运行。点「停止计时」，再换一种说法试试。');
       timer.start(current.seconds);
       current.action = '已启动';
       start.disabled = true;
@@ -634,7 +657,7 @@
       interval = setInterval(tick, 200);
       displayRows();
     };
-    stop.onclick = stopTimer;
+    stop.onclick = () => { stopTimer(); hint(root, '试试「缺时长」，再点「解析动作」。'); };
     function leave() {
       if (recorder.phase !== 'idle') recorder.cancel('已停止录音。仍可用文字参加实验。');
       stopTimer();

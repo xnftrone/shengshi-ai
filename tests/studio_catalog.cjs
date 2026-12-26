@@ -39,7 +39,7 @@ async function check(browser, viewport) {
   assert.match(await page.innerText('#activity'), /57.6%.*7.4%/);
   const observation = '中间词的权重下降，图书的初始向量没变。';
   await page.click('#focusLab');
-  await page.click('#guideSteps button:last-child');
+  await page.click('#guideSwitch');
   assert.equal(await page.inputValue('#activity [name=verb]'), '整理');
   assert.equal(await page.locator('#adjacent').isVisible(), false);
   await page.keyboard.press('Escape');
@@ -68,6 +68,19 @@ async function check(browser, viewport) {
       document.querySelector('#activity :is(.lab-card,.pl-form)'), title);
     assert.equal(new URL(page.url()).hash, '#' + id);
     assert.ok(await page.locator('#guideText').innerText());
+    const entry = ({
+      11:'[data-ocr]', 12:'[data-sample]', 13:'#sd-collect', 14:'#sd-example',
+      15:'#sd-example', 16:'#sd-miss', 17:'[name=b]', 18:'[name=k]', 19:'[name=iteration]',
+      20:'[data-sm=shift]', 21:'[name=kernel]', 22:'[data-sm=same]', 23:'[name=verb]',
+      24:'[name=mask]', 25:'[name=temperature]', 26:'[data-ocr]', 27:'[data-mode=simple]',
+      28:'[data-parse]', 29:'[name=t]', 30:'.pl-actions [type=submit]', 31:'.pl-actions [type=submit]',
+      32:'[data-sm=near]', 33:'#sd-vote button', 34:'#sd-example'
+    })[id];
+    const action = page.locator(entry).first();
+    await action.waitFor();
+    const box = await action.boundingBox();
+    assert.ok(box && box.y >= 0 && box.y + box.height <= viewport.height, title + ': first action below fold');
+    assert.ok(await page.locator('#guideText').evaluate(el => parseFloat(getComputedStyle(el).fontSize) >= 19));
     assert.ok(await page.locator('#explanation').innerText());
     if ([19,20,22,23,24,25,32].includes(id)) {
       assert.ok(await page.locator('#activity .model svg').isVisible());

@@ -23,5 +23,18 @@ button.media-line[aria-pressed="true"] { background:#fff1e9; color:#8f3210; outl
 
 .score-bars>div{display:flex;align-items:center;gap:12px}
 .score-bars meter{width:100%;height:24px}
-.media-lab [data-predict]{display:block;margin:0 auto;min-width:50%}
+.media-lab .lab-card:has([data-log]:empty){display:none}
+.media-lab .lab-card:has([data-lines]:empty) :is([data-extract],[data-lines] ~ h2,[data-lines] ~ .lab-note){display:none}
+.media-lab [data-lines]:empty::after{content:"识别出的文字会出现在这里。";color:var(--quiet)}
+.media-lab .lab-card:has([data-revision]:disabled),.media-lab .lab-grid:has([data-draft]):not(:has(.media-verse)){display:none}
+.media-lab .poem-fields{row-gap:4px!important}
+.media-lab .poem-fields label{margin:0}
+.media-lab .lab-card:has(.media-pad) .lab-row{gap:8px}
+.media-lab .lab-card:has(.media-pad) button{padding:9px 13px}
+.media-lab .lab-card:has(.media-clock) p:last-child{max-width:27em}
+.media-lab [data-intent]{font-size:21px}
+.media-lab .media-verse{font-size:24px}
+@media(max-width:850px){
+ .media-lab .lab-card:has([data-lines]:empty):not(:has([data-status]:not(:empty))){display:none}
+}
 .media-lab .lab-card:has(.media-pad) .lab-row{justify-content:center}

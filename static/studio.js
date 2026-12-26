@@ -1,7 +1,7 @@
 'use strict';
 (() => {
   const $ = id => document.getElementById(id);
-  const {lessons,routes,source,moduleFor,prerequisites,remember} = window.LearningPath;
+  const {lessons,routes,source,moduleFor,remember} = window.LearningPath;
   const groups = {
     data: ['ml-metrics-core'],
     media: ['voice-assistant-core', 'courses-recorder'],
@@ -108,23 +108,29 @@
   $('search').oninput = filter;
   filter();
 
+  // Only one prompt is visible. Experiments can replace it after a real action.
   function showGuide(lesson) {
     const [context, first, compare, concept] = lesson.guide;
     $('objective').textContent = context;
-    const buttons = [...$('guideSteps').querySelectorAll('button')];
-    function show(step) {
-      buttons.forEach((button,i) => button.setAttribute('aria-pressed', String(i === step)));
-      $('guideText').textContent = step ? compare : first;
-    }
-    buttons.forEach((button,i) => { button.onclick = () => show(i); });
-    show(0);
-    $('compareTask').textContent = compare;
     $('explanation').textContent = concept;
+    $('compareTask').textContent = compare;
     $('reason').open = false;
-    const prev = routes.find(item => item.id === prerequisites[lesson.id]);
-    $('prerequisite').replaceChildren();
-    if (prev) $('prerequisite').append('需要之前保存的条纹项目。还没做过？', link(prev.id, '先学「'+prev.title+'」'));
+    let task = first, comparing = false;
+    function update() {
+      $('guideText').textContent = comparing ? compare : task;
+      $('guideSwitch').textContent = comparing ? '← 回到实验' : '对照提示 →';
+    }
+    $('guideSwitch').onclick = () => { comparing = !comparing; update(); };
+    $('activity').addEventListener('lessonhint', event => {
+      task = event.detail || first;
+      comparing = false;
+      update();
+    }, {signal: session.signal});
+    update();
   }
+  window.Studio.hint = (root, message) => {
+    root.dispatchEvent(new CustomEvent('lessonhint', {bubbles:true, detail:message}));
+  };
 
   function focusLab(on) {
     document.body.classList.toggle('lab-only', on);
@@ -152,6 +158,7 @@
     current = routes[index];
     $('catalog').hidden = !!current;
     $('lesson').hidden = !current;
+    document.body.classList.toggle('in-lesson', !!current);
     $('activity').replaceChildren();
     document.title = (current?.title || '动手学 AI') + ' · 省实 AI';
     focusLab(false);
@@ -163,7 +170,7 @@
       return;
     }
     const {id, title, topic, question} = current;
-    $('theme').textContent = number(index) + ' / ' + routes.length + '　' + topic;
+    $('theme').textContent = '第 ' + number(index) + ' 课　·　' + topic;
     $('title').textContent = title;
     $('title').focus({preventScroll:true});
     showGuide(current);

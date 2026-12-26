@@ -46,6 +46,7 @@ async function exercise(browser) {
   await control('iteration').fill('6');
   assert.match(await text(), /已经到达最低点/);
   await control('rate').selectOption('0.05');
+  await page.click('.sm-guess summary');
   await action('check').click();
   assert.match(await text(), /先输入/);
   await control('guess').fill('1.2');
@@ -140,6 +141,7 @@ async function exercise(browser) {
   await activity.locator('[data-sm="train"]:disabled').waitFor();
   assert.match(await text(), /1.069022 → 0.330171/);
   assert.deepEqual((await rows())[0].slice(-2), ['27', '37']);
+  await control('t').fill('12');
   await control('seed').selectOption('23');
   assert.deepEqual((await rows())[0].slice(-2), ['31', '33']);
   const point = (await rows())[0][1];

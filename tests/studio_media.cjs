@@ -34,7 +34,8 @@ async function verify(browser, viewport) {
   });
   async function open(id) {
     await page.goto(base + id);
-    await page.waitForSelector('[data-media-export]');
+    await page.waitForSelector('[data-media-export]', {state:'attached'});
+    assert.ok(await page.locator('.media-lab').isVisible());
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Overflow on ' + id);
   }
   const click = key => page.click('[data-' + key + ']');
@@ -120,12 +121,13 @@ async function verify(browser, viewport) {
           await page.route('**/api/courses/notice/extract',
             route => route.fulfill({status: 404, json: {detail: 'Not Found'}}), {times: 1});
           await click('extract');
-          await status.filter({hasText: '#52'}).waitFor();
+          await status.filter({hasText: '未接通课程文本服务'}).waitFor();
           assert.equal(await lines.count(), ocr.count);
         }
         const result = await returned('courses/notice/extract', 'extract');
         assert.equal(result.text, ocr.text);
         const answer = page.locator('[data-answer]');
+        await answer.locator('summary').click();
         await answer.locator('pre').waitFor();
         if (ocr.count) assert.equal(await lines.first().getAttribute('aria-pressed'), 'true');
         assert.equal(await answer.locator('pre').textContent(), result.raw);
@@ -155,7 +157,7 @@ async function verify(browser, viewport) {
     console.log(a.raw, b.raw);
   } else {
     await click('mode="simple"');
-    await status.filter({hasText: '#52'}).waitFor();
+    await status.filter({hasText: '未接通课程文本服务'}).waitFor();
   }
   assert.deepEqual(errors, []);
   await page.close();

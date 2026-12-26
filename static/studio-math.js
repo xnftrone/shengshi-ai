@@ -9,6 +9,7 @@
   const card = (title, body) => `<section class="lab-card"><h2>${title}</h2>${body}</section>`;
   const pair = (a, b) => `<div class="lab-grid">${a}${b}</div>`;
   const result = text => `<div class="lab-result">${text}</div>`;
+  const more = (title, body) => `<details class="sm-proof"><summary>${title}</summary>${body}</details>`;
   const note = text => `<p class="lab-note">${text}</p>`;
   const table = (labels, rows) => `<div class="sm-scroll"><table><thead><tr>${labels.map(t =>
     `<th scope="col">${t}</th>`).join('')}</tr></thead><tbody>${rows.map(row =>
@@ -32,7 +33,11 @@
     const draw = () => {
       if (signal.aborted) return;
       root.querySelectorAll('.sm-slider input').forEach(el => { el.previousElementSibling.textContent = el.value; });
+      const expanded = [...live.querySelectorAll('.sm-proof[open]')].map(el => el.firstElementChild.textContent);
       live.innerHTML = paint(values());
+      live.querySelectorAll('.sm-proof').forEach(el => {
+        el.open = expanded.includes(el.firstElementChild.textContent);
+      });
     };
     root.addEventListener('input', e => {
       if (e.target.name) draw();
@@ -84,7 +89,7 @@
       `<polyline points="${curve.join(' ')}" stroke="${violet}" stroke-width="3" fill="none"/>` +
       path.map((r,i) => (i ? segment(x(path[i-1].b),y(path[i-1].loss),x(r.b),y(r.loss),teal,true) : '') +
         dot(x(r.b),y(r.loss),4,teal)).join('') + dot(x(current.b),y(current.loss),7,orange),
-      '横向是小车起点，越高表示预测误差的平方均值越大。橙点是当前这一步。拖动步数，看它离谷底越来越近还是越来越远。',194);
+      '橙点越低，预测错得越少。谷底对应的起点是 3 米。',194);
   }
   function attentionFlow(words, weights, q, masked = false) {
     const lines = words.map((w,i) => {
@@ -96,8 +101,8 @@
     }).join('');
     return diagram('各词汇入查询位置的注意力权重', lines + dot(260,115,7,teal) +
       text(260,145,'汇入「'+words[q]+'」'),
-      '线越粗，这个位置分到的权重越大。' + (masked ? q === words.length-1 ? '最后一个位置之前的词都已出现，没有需要遮住的部分。' : '虚线不传递信息。遮住未来后，只在可见的词之间重新分配权重。' :
-        '各词先把自己的值向量乘上这份权重，再相加。权重不是词义相似的概率。'));
+      '线越粗，分到的权重越大。' + (masked ? q === words.length-1 ? '最后一个位置之前的词都已出现，没有需要遮住的部分。' : '虚线不传递信息。遮住未来后，只在可见的词之间重新分配权重。' :
+        '汇总时，权重大的词占的份额更大。'));
   }
   function sampling(r) {
     let start = 0;
@@ -111,7 +116,7 @@
     return diagram('候选词的概率区间和随机落点', strips.join('') +
       text(260,21,'随机数 '+fmt(r.u,4)+' 落在「'+r.word+'」的区间内') +
       segment(u,33,u,86,'#25233a') + dot(u,33,4,'#25233a') + text(12,66,'0') + text(508,66,'1'),
-      '把 0 到 1 按下表的顺序分给各个词，概率越大，占的长度越长。改温度看色带，改种子看黑线。极短的区间可查下表。',116);
+      '温度改变色带的长度，种子改变黑线的位置。黑线落在哪一段，就选哪个词。',116);
   }
   function delivery(test) {
     const {state, preferred, q} = test;
@@ -128,14 +133,14 @@
       place('corner',52,92) + place('hall',264,92) +
       text(213,30,'转交 '+fmt(q.corner.near)) + text(165,81,'走到前厅 '+fmt(q.corner.hall)) +
       text(447,30,'柜台 '+fmt(q.hall.counter)) + text(447,162,'自助点 '+fmt(q.hall.locker)),
-      '橙点是你的位置，绿线是系统按当前估计推荐的路。图上的数是累计回报估计（Q），按钮上的数是这一步立刻得到的奖励。',182);
+      '橙点是你，绿线是推荐路线。按钮标的是眼前奖励，路线标的是预计能拿到的累计回报。',182);
   }
 
   window.Studio.register(17, (root, signal) => {
     const initial = line.evaluate(2, 1);
     experiment(root, signal, card('小车从哪里出发？每秒走多远？',
       pair(slider('w', '速度 w（米/秒）', 2, 0, 4, 0.25), slider('b', '起点 b（米）', 1, 0, 6, 0.5)) +
-      note('拖动起点时整条线平移。只改速度，观察第 1 秒和第 5 秒的预测各变了多少。')), ({w, b}) => {
+      note('绿点是实测位置，紫线是你的预测。让线尽量贴近点。')), ({w, b}) => {
       const m = line.evaluate(w, b), x = t => 30 + 50 * t, y = p => 200 - p * 6;
       const plot = [0, 10, 20, 30].map(v => segment(30, y(v), 330, y(v), grid) + text(14, y(v) + 4, v)).join('') +
         [0, 1, 2, 3, 4, 5, 6].map(t => text(x(t), 218, t + 's')).join('') +
@@ -144,7 +149,7 @@
         m.rows.map(r => segment(x(r.x), y(r.y), x(r.x), y(r.prediction), orange) +
           dot(x(r.x), y(r.y), 5, teal)).join('') + dot(x(6), y(w * 6 + b), 5, violet);
       return pair(card('位置随时间变化', chart('小车实测位置、起始预测和当前预测', plot) +
-        note('绿点是五次模拟测量，橙线是偏差，虚线是初始预测。') +
+        note('橙线越短，预测越准。虚线是原来的预测。') +
         result(`第 6 秒预测　${w} × 6 + ${b} = <b>${w * 6 + b} 米</b>`) +
         note('第 6 秒没有测量值。小车一旦减速，匀速外推就可能偏远。')),
       card('每行误差 = 预测 − 实测', table(['秒', '实测 m', '预测 m', '误差 m'],
@@ -155,9 +160,8 @@
   });
 
   window.Studio.register(18, (root, signal) => {
-    experiment(root, signal, card('从 20 张样本卡中找邻居', pair(
-      slider('x', '卡片宽 x（厘米）', 7, 2, 12, 0.1), slider('y', '卡片高 y（厘米）', 4, 1, 9, 0.1)) +
-      select('k', '参与投票的邻居数 K', knn.ks.map(k => [k, k]), 3)), ({x, y, k}) => {
+    experiment(root, signal, card('卡片尺寸', select('k', '参与投票的邻居数 K', knn.ks.map(k => [k, k]), 3) + pair(
+      slider('x', '卡片宽 x（厘米）', 7, 2, 12, 0.1), slider('y', '卡片高 y（厘米）', 4, 1, 9, 0.1))), ({x, y, k}) => {
       const {neighbors, votes, label} = knn.predict(knn.build(knn.train, {k: Number(k)}), {x, y});
       const groups = ['甲', '乙'], p = neighbors[0];
       const X = a => 50 + 24 * (a - 2), Y = b => 208 - 24 * (b - 1);
@@ -167,9 +171,9 @@
         knn.train.map(r => dot(X(r.x), Y(r.y), 5, r.label ? teal : violet)).join('') +
         neighbors.map(r => text(X(r.x) + 15, Y(r.y) - 4, r.id)).join('') +
         `<circle cx="${X(x)}" cy="${Y(y)}" r="7" fill="none" stroke="${orange}" stroke-width="3"/>`;
-      return pair(card('待分卡片 Q' + vec([x, y]), chart('宽为横轴，高为纵轴，虚线连接参与投票的样本', plot) +
+      return pair(card('橙圈是待分卡片 Q' + vec([x, y]), chart('宽为横轴，高为纵轴，虚线连接参与投票的样本', plot) +
         note('横轴是宽，纵轴是高。紫点为甲，绿点为乙，橙圈是 Q。两轴均用厘米，距离相同按原样本序号。')),
-      card('谁投了哪一票？', result(`只看最近一张判为${groups[p.label]}。取 ${k} 张时，甲 ${votes[0]} 票，乙 ${votes[1]} 票 → <b>${groups[label]}</b>`) +
+      card('邻居的选票', result(`只看最近一张判为${groups[p.label]}。取 ${k} 张时，甲 ${votes[0]} 票，乙 ${votes[1]} 票 → <b>${groups[label]}</b>`) +
         table(['编号', '宽、高', '距离', '选票'], neighbors.map(r => [r.id, vec([r.x, r.y]), fmt(r.distance), groups[r.label]])) +
         note(`${p.id} 到 Q 的距离 = √[ (${p.x}−${x})² + (${p.y}−${y})² ] ≈ ${fmt(p.distance)} 厘米。`)));
     });
@@ -179,13 +183,13 @@
     const rates = [0.05, 0.25, 0.5, 0.9, 1, 1.1];
     const initial = line.evaluate(2, 1), reference = line.step(2, 1, 0.05, 'scalar').after;
     let revealed = false;
-    experiment(root, signal, card('固定速度 2，只更新起点 b',
-      `<p>起点 b = 1，五个预测误差是 ${initial.rows.map(r => r.error).join('、')}。梯度等于误差均值的两倍，即 ${initial.gb}。</p>
-      <div class="lab-row">${select('rate', '步长 α', rates.map(v => [v, v]), 0.05)}
-      <label>试算下一步 b<input type="number" step="any" name="guess" placeholder="旧 b − α × 梯度"></label>
-      ${button('check', '核对这一步')}</div>` +
-      slider('iteration','查看第几步',0,0,6,1) +
-      note('损失是五个误差的平方取平均。梯度为负，说明把起点向右挪一点会减小损失。步长决定每次挪多远。')),
+    experiment(root, signal, card('小车速度固定为 2 米每秒',
+      pair(select('rate', '步长', rates.map(v => [v, v]), 0.05),
+        slider('iteration','查看第几步',0,0,6,1)) +
+      `<details class="sm-guess"><summary>自己算第一步</summary>
+      <p>出发位置 b = 1，五次预测误差是 ${initial.rows.map(r => r.error).join('、')}。这里的梯度等于误差均值的两倍，即 ${initial.gb}。新起点 = 原起点 − 步长 × 梯度。</p>
+      <div class="lab-row"><label>试算下一步 b<input type="number" step="any" name="guess" placeholder="填入你的结果"></label>
+      ${button('check', '核对这一步')}</div></details>`),
     ({rate, guess, iteration}) => {
       const alpha = Number(rate);
       const rows = line.train({mode: 'scalar', alpha, target: 6}).history;
@@ -212,7 +216,7 @@
     const preset = {...neuron.defaults, b: -4};
     experiment(root, signal, card('温室自动浇水', `<div class="sm-fields">${neuron.fields.map(f =>
       slider(f.key, f.label, preset[f.key], f.min, f.max, f.step)).join('')}</div>` +
-      button('shift', '只将偏置设为 −4.25') + ' ' + button('reset', '还原初值', true)), values => {
+      button('shift', '改变偏置 → −4.25') + ' ' + button('reset', '还原初值', true)), values => {
       const r = neuron.evaluate(values), base = neuron.evaluate(preset);
       const verdict = s => s.decision ? '浇水' : '暂不浇水';
       const flow = segment(132,27,245,83,violet) + segment(132,83,245,83,violet) + segment(132,139,245,83,violet) +
@@ -220,14 +224,14 @@
         text(70,31,'干燥 '+r.contribution1) + text(70,87,'炎热 '+r.contribution2) + text(70,143,'偏置 '+r.b) +
         text(245,60,'相加 '+r.z) + text(392,60, pct(r.p)) + text(392,113,verdict(r));
       return diagram('两项贡献与偏置相加后决定是否浇水',flow,
-        '先把读数乘以权重，再加上偏置。总和到 0 时，转换后的分数恰好是 50%，刚好启动浇水。') +
-        pair(card('每项贡献 = 读数 × 权重', table(['来源', '读数', '权重', '贡献'], [
+        '读数乘以权重，再加偏置。总和达到 0，分数就达到 50%，浇水启动。') +
+        more('查看每项读数的贡献与计算公式', pair(card('每项贡献 = 读数 × 权重', table(['来源', '读数', '权重', '贡献'], [
         ['干燥', r.x1, r.w1, r.contribution1], ['炎热', r.x2, r.w2, r.contribution2]]) +
         result(`z = ${r.contribution1} + (${r.contribution2}) + (${r.b}) = <b>${r.z}</b>`)),
       card('分数达到 50% 就浇水', `<p>σ(z) = 1 / (1 + exp(−z)) ≈ ${fmt(r.p, 5)}</p>
         <div class="sm-meter"><div style="width:${r.p * 100}%"></div></div>` +
         result(`初始 ${pct(base.p)} · ${verdict(base)} → <b>${pct(r.p)} · ${verdict(r)}</b>`) +
-        note('偏置整体移动分数，权重决定读数变化的影响。这是手工参数的教学模型，未用温室数据校准。')));
+        note('偏置整体移动分数，权重决定读数变化的影响。这是手工参数的教学模型，未用温室数据校准。'))));
     }, (name, values, input) => {
       if (name === 'shift') input('b').value = -4.25;
       else for (const [key, value] of Object.entries(preset)) input(key).value = value;
@@ -263,7 +267,7 @@
       const other = kernel === 'line' ? 'horizontal' : 'line';
       const compare = conv.patch(input, conv.kernels[other].weights, row, col, 0, s);
       return pair(card('8 × 8 输入与 ' + map.length + ' × ' + map[0].length + ' 特征图',
-        `<div class="sm-grids">${inputGrid}${outputGrid}</div>` +
+        `<div class="sm-grids"><figure><figcaption>原图 · 点格子改笔画</figcaption>${inputGrid}</figure><figure><figcaption>特征图 · 点格子查来源</figcaption>${outputGrid}</figure></div>` +
         note('点输入格切换 0 和 1，点特征图选位置。橙框标出对应的九个像素。紫色为正响应，浅橙为负。')),
       card(`第 ${row + 1} 行，第 ${col + 1} 列`, `<div class="sm-products">${terms}</div>` +
         result(`九项相加得 <b>${p.value}</b>。同一窗口换成${other === 'line' ? '竖线' : '横线'}核，得 ${compare.value}。`) +
@@ -294,7 +298,7 @@
     experiment(root, signal, card('给两条通知做对照', pair(
       `<label class="sm-notice">通知 A<input name="a" maxlength="80" value="${fixed}"></label>`,
       `<label class="sm-notice">通知 B<input name="b" maxlength="80" value="${cases.negate}"></label>`) +
-      `<div class="lab-row">${button('negate', '加一个“不”')}${button('same', '换种说法', true)}${button('swap', '改地点', true)}</div>`),
+      `<div class="lab-row">${button('negate', '还原否定句', true)}${button('same', '换种说法')}${button('swap', '改地点', true)}</div>`),
     ({a, b}) => {
       const r = similarity(a, b);
       if (!r) return result('两条通知都要包含文字或数字。零向量没有可比较的方向。');
@@ -304,14 +308,14 @@
         dot(170,130,4,orange) + text(390,135,'A') +
         text(170+116*Math.cos(theta),113-94*Math.sin(theta),'B') +
         text(415,62,fmt(theta*180/Math.PI,1)+'°');
-      return diagram('两条通知的词频向量夹角',picture,
+      return result(`当前用词相似度　<b>${fmt(r.value,4)}</b>（越接近 1，用词越相似）`) + diagram('两条通知的词频向量夹角',picture,
         '把两个向量放在同一平面，只看夹角，线长不代表字数。夹角越小，词频分布越相似。') +
-        pair(card('当前余弦相似度', result(`<b>${fmt(r.value, 4)}</b> = ${r.dot} ÷ (${fmt(r.normA)} × ${fmt(r.normB)})，各项显示近似值。`) +
+        more('把句子拆成词，核对相似度的计算', pair(card('当前余弦相似度', result(`<b>${fmt(r.value, 4)}</b> = ${r.dot} ÷ (${fmt(r.normA)} × ${fmt(r.normB)})，各项显示近似值。`) +
         `<p>对照原句与否定句，余弦为 ${fmt(similarity(fixed, cases.negate).value, 4)}。只加一个“不”就能推翻原来的地点。</p>` +
         note(`方向完全相同时，夹角是 0°，余弦是 1。若连一个共用词都没有，夹角是 90°，余弦是 0。这种比较没有考虑语序。`)),
       card('把文字变成词频向量', `<div class="sm-words">${r.words.map((word, i) =>
         `<span class="${r.products[i] ? 'sm-shared' : ''}">${word}　${r.left[i]} × ${r.right[i]}</span>`).join('')}</div>` +
-        note('每个词占一维。把 A、B 中各自出现的次数相乘，求和得到分子。使用小词典，其余文字逐字计数，忽略标点。')));
+        note('每个词占一维。把 A、B 中各自出现的次数相乘，求和得到分子。使用小词典，其余文字逐字计数，忽略标点。'))));
     }, (name, values, input) => { input('a').value = fixed; input('b').value = cases[name]; });
   });
 
@@ -326,7 +330,7 @@
     const share = v => fmt(v * 100, 1) + '%';
     experiment(root, signal, card('查询位置决定哪个词接收信息', `<div class="lab-row">${
       select('verb', '中间词', [['阅读', '阅读'], ['整理', '整理']], initialVerb)}${
-      select('query', '查询位置', [[0, '学生'], [1, '中间词'], [2, '图书']], 2)}</div>` + projections()), ({verb, query}) => {
+      select('query', '查询位置', [[0, '学生'], [1, '中间词'], [2, '图书']], 2)}</div>`), ({verb, query}) => {
       const q = Number(query), r = attention.row(verb, q);
       const other = attention.row(verb === '阅读' ? '整理' : '阅读', q);
       if (verb === '整理') changed = true;
@@ -336,13 +340,14 @@
            中间词的点积 ${other.dot[1]} → ${r.dot[1]}，权重 ${share(other.alpha[1])} → ${share(r.alpha[1])}。
            它贡献的向量 ${vec(other.contributions[1])} → ${vec(r.contributions[1])}，原输出是 ${vec(other.output)}。`
         : `查询词的查表向量是 ${vec(r.X[q])}。先猜一猜，再把中间词换成「整理」，比较两次计算。`;
-      return attentionFlow(r.words, r.alpha, q) + pair(card('用查询向量找匹配的词',
+      return attentionFlow(r.words, r.alpha, q) +
+        result(`「${r.words[q]}」分给中间词的权重：${verb === '阅读' ? '阅读 ' + share(r.alpha[1]) : '阅读 ' + share(other.alpha[1]) + ' → 整理 ' + share(r.alpha[1])}`) + more('查看注意力的计算过程', projections() + pair(card('用查询向量找匹配的词',
         `<p>Q 代表当前位置要找的信息，K 代表各词可供匹配的特征。把 Q = ${vec(r.q)} 与每行 K 对应项相乘再求和，得到点积。除以 √2 得到分数，再把分数换成总和为 1 的权重。</p>` +
         table(['来源', 'K', '分数 s', '权重'], terms) +
         note(`权重 = exp(s) / 所有 exp(s) 之和。例如第一行 s ≈ ${fmt(r.score[0])}，权重约 ${share(r.alpha[0])}。这是固定参数的单头教学计算，没有读取聊天模型内部状态。`)),
       card('用权重汇总 V', note('V 是每个词准备传出的信息。把它的每个分量乘以该词的权重，就得到它对结果的贡献。') + table(['词', 'V', '权重 × V'], r.words.map((w, j) =>
         [w, vec(r.V[j]), vec(r.contributions[j])])) +
-        result(`逐列相加得到「${r.words[q]}」的输出　<b>${vec(r.output)}</b>`) + note(compare)));
+        result(`逐列相加得到「${r.words[q]}」的输出　<b>${vec(r.output)}</b>`) + note(compare))));
     });
   });
 
@@ -364,20 +369,22 @@
   window.Studio.register(24, (root, signal) => {
     experiment(root, signal, card('比较同一句话在两种阅读范围下的结果',
       `<div class="lab-row">${select('position', '跟踪位置', [[0, '1 · 学生'], [1, '2 · 阅读'], [2, '3 · 图书']], 1)}
-      ${select('mask', '右侧实验', [[0, '全部可见'], [1, '遮住未来']], 1)}</div>` + projections()),
+      ${select('mask', '能看到哪些词', [[0, '全部可见'], [1, '遮住未来']], 1)}</div>`),
     ({position, mask}) => {
       const i = Number(position), a = block(i, false), b = block(i, mask === '1');
       const stages = [['输入', 'input'], ['三个注意力权重', 'weights'], ['单头汇总', 'pooled'], ['输出投影', 'projected'],
         ['残差 + 归一化', 'first'], ['前馈', 'ff'], ['再次残差 + 归一化', 'output']];
       return attentionFlow(['学生','阅读','图书'], b.weights, i, mask === '1') +
-        pair(card('跟踪一行向量', table(['环节', '全部可见', mask === '1' ? '遮住未来' : '全部可见'],
+        result(mask === '0' ? '现在每个词都能接收整句话的信息。' : i === 2 ? '读到「图书」时，三个词都已出现，遮挡不再改变结果。' :
+          '模拟逐词续写：还没出现的词不能参与预测，剩下的词重新分配权重。') +
+        more('逐层看向量怎样变化', projections() + pair(card('跟踪一行向量', table(['环节', '全部可见', mask === '1' ? '遮住未来' : '全部可见'],
         stages.map(([label, key]) => [label, vec(a[key]), vec(b[key])]))),
       card('从查表到这一层的输出',
         result(mask === '0' ? '两边条件相同。打开遮挡后再比较。' : i === 2 ? '最后一词没有未来，权重和输出都不变。' :
           `先排除第 ${i === 0 ? '2、3' : '3'} 个词，再做 Softmax。被挡位置权重为 0，可见位置的权重和为 1。`) +
         `<p>① 输入向量补一个 0，用前两维算 Q、K、V。Softmax 把可见词的 exp(Q·K / √2) 除以它们的总和。用这些权重汇总 V 得 (a, b)，回投成 (a, b, a−b)。</p>
         <p>② 把投影与原输入相加，再做层归一化。前馈把负数置零并乘 0.5，结果加回前馈输入后再次归一化。</p>` +
-        note('归一化即每项减均值，再除以 √(方差 + 0.00001)。只演示一层固定权重的单头结构，省略位置编码、多头、堆叠和词表输出。')));
+        note('归一化即每项减均值，再除以 √(方差 + 0.00001)。只演示一层固定权重的单头结构，省略位置编码、多头、堆叠和词表输出。'))));
     });
   });
 
@@ -386,7 +393,7 @@
     experiment(root, signal, card('今天　学校　举行　____',
       pair(select('temperature', '温度 T', [0.5, 1, 2].map(t => [t, t]), 2),
         slider('seed', '种子', 1200, 0, 2000, 1)) +
-      note('种子 1200 时先试 0.5，再试 2。固定温度拖动种子，观察概率表有没有变。')), ({temperature, seed}) => {
+      note('温度控制各个词的机会有多悬殊。种子用来重现同一次抽样。')), ({temperature, seed}) => {
       const r = language.generateStep(prefix, 'sample', Number(temperature), seed);
       const base = language.generateStep(prefix, 'sample', 0.5, seed);
       const best = language.choose(r.p, 'greedy');
@@ -396,12 +403,13 @@
         total += r.p[j];
         return [w, r.z[j], pct(r.p[j]), `${fmt(start, 5)}–${fmt(total, 5)}${j === r.index ? ' ◀' : ''}`];
       });
-      return sampling(r) + pair(card('按词表顺序分配区间', table(['候选', '分数', '概率', '抽样区间'], rows) +
+      const sentence = r.word === '〈结束〉' ? '抽到了结束符，句子停在「今天学校举行」' : `今天学校举行 <b>${r.word}</b>`;
+      return result(`${sentence}　·　概率最高的是「${language.words[best]}」`) + sampling(r) + more('对照每个候选词的概率和抽样区间', pair(card('按词表顺序分配区间', table(['候选', '分数', '概率', '抽样区间'], rows) +
         note('每个分数除以 T，再取指数并归一化。温度升高时概率分布变平，最高分的候选仍排第一。')),
       card('取最大值和随机抽样', `<p>只取最高概率　<b>${language.words[best]}</b>（${pct(r.p[best])}）</p>
         <p>种子 ${seed} 产生随机数 ${fmt(r.u, 6)}。按从左到右的累计概率，取第一个超过它的词。</p>` +
         result(`本次抽到 <b>${r.word}</b><br>同一种子、T = 0.5 时抽到 ${base.word}，当时运动会的概率为 ${pct(base.p[2])}。`) +
-        note('五个候选和分数来自固定小模型。区间左闭右开，判断用未舍入值。相同前缀、参数和种子可重现这一次抽样。')));
+        note('五个候选和分数来自固定小模型。区间左闭右开，判断用未舍入值。相同前缀、参数和种子可重现这一次抽样。'))));
     });
   });
 
@@ -426,28 +434,27 @@
       slider('t', '噪声时刻 t', 12, 0, diffusion.T, 1), select('seed', '随机种子', [[17, 17], [23, 23]])) +
       `<div class="lab-row">${button('train', '开始训练')}<progress max="${diffusion.MAX}" value="0" aria-label="训练进度"></progress>
       <span class="sm-updates">0 / ${diffusion.MAX} 次更新</span></div>` +
-      note('二维点云实验。用带已知噪声的样本训练网络，目标是预测加入了多少噪声。没有图片、提示词或真实生图模型。')),
+      note('小网络要学的是每个点偏离了多少。')),
     ({t, seed}) => {
       const noise = diffusion.noisePoints(Number(seed));
       const noisy = samples.map((point, i) => diffusion.corrupt(point, t, noise[i]));
-      const forward = card('加噪方向　0 → 24',
+      const forward = card('加噪 · 从 0 往 24 拖动',
         `<div class="sm-clouds">${cloud('原始样本', samples)}${cloud('加噪 t = ' + t, noisy)}</div>` +
-        note('把原始点和噪声分别乘上系数再相加。拖大 t，观察两团点何时混在一起。') +
-        result(`第一个点的横坐标<br>${fmt(Math.sqrt(diffusion.ab[t]))} × (${fmt(samples[0][0])}) +
-          ${fmt(Math.sqrt(1 - diffusion.ab[t]))} × (${fmt(noise[0][0])}) ≈ <b>${fmt(noisy[0][0])}</b>`));
-      if (model.step < diffusion.MAX) return pair(forward, card('生成方向　24 → 0',
+        more('查看第一个点的加噪计算',result(`第一个点的横坐标<br>${fmt(Math.sqrt(diffusion.ab[t]))} × (${fmt(samples[0][0])}) +
+          ${fmt(Math.sqrt(1 - diffusion.ab[t]))} × (${fmt(noise[0][0])}) ≈ <b>${fmt(noisy[0][0])}</b>`)));
+      if (model.step < diffusion.MAX) return forward + more('训练前的随机点和误差', card('生成方向　24 → 0',
         cloud('起点 · 64 个随机点', noise) +
         result(`初始噪声预测均方误差 ${fmt(start, 6)}。训练完成后才能观察反向生成。`)));
       const path = traces[seed], other = seed === '17' ? 23 : 17;
       const final = diffusion.summarize(path[0]), control = diffusion.summarize(traces[other][0]);
-      return pair(forward, card('生成方向　24 → 0',
-        `<div class="sm-clouds">${cloud('反向到 t = ' + t, path[t])}${cloud('生成终点 t = 0', path[0])}</div>` +
+      return card('生成方向 · 从 24 往 0 拖动',
+        `<div class="sm-clouds">${cloud('正在去噪 · t = ' + t, path[t])}${cloud('生成终点 t = 0', path[0])}</div>` +
         note('从独立的标准正态起点开始，每步用预测噪声估计干净点，再重组到下一时刻。过程不读取原始点的坐标。') +
-        result(`训练集噪声均方误差　${fmt(start, 6)} → <b>${fmt(finish, 6)}</b>`))) +
+        result(`训练集噪声均方误差　${fmt(start, 6)} → <b>${fmt(finish, 6)}</b>`)) + more('回看加噪过程与两次生成的数据', forward +
         card('同一网络，换一批起始噪声', table(['种子', '当前 t 的第一个点', '最终左侧', '最终右侧'], [
           [seed, vec(path[t][0]), final.left, final.count - final.left],
           [other, vec(traces[other][t][0]), control.left, control.count - control.left]]) +
-          note('左侧指横坐标小于 0。随机种子改变具体落点，学到的两团结构可以相似。两侧点数只描述分布，不能单独评价生成质量。'));
+          note('左侧指横坐标小于 0。随机种子改变具体落点，学到的两团结构可以相似。两侧点数只描述分布，不能单独评价生成质量。')));
     }, (name, values, input, draw) => {
       const btn = root.querySelector('[data-sm="train"]');
       if (frame !== null) {
@@ -470,6 +477,8 @@
         finish = diffusion.loss(model);
         traces[17] = trace(model, 17);
         traces[23] = trace(model, 23);
+        window.Studio.hint(root,'训练好了。把时刻从 24 往 0 拖，看随机点怎样聚成两团。');
+        input('t').value = 24;
         btn.textContent = '已完成训练';
         btn.disabled = true;
         draw();
@@ -495,9 +504,8 @@
   window.Studio.register(32, (root, signal) => {
     const actions = [];
     experiment(root, signal, card('帮图书馆送一本书',
-      slider('reward', '就近转交奖励', -1, -2, 6, 0.5) +
-      note('拖动奖励会重算已走过的路线，不会替你选择。柜台送达的初始估计是 3，其他行动从 0 开始。') +
-      button('reset', '清空经历', true)), ({reward}) => {
+      '<div class="reward-controls">' + slider('reward', '就近转交奖励', -1, -2, 6, 0.5) +
+      button('reset', '清空经历', true) + '</div>'), ({reward}) => {
       const base = replay(actions, 2), test = replay(actions, reward);
       const last = test.rows.at(-1);
       const choices = rl.actions[test.state].map(action => {
@@ -512,14 +520,19 @@
           <br>新 Q = ${fmt(last.old)} + 0.5 × (${fmt(last.target)} − ${fmt(last.old)}) ≈ <b>${fmt(last.value)}</b>`) :
         note('预设柜台送达的历史估计为 3，其余从 0 开始。点击动作后只更新当前状态下选中的这一项。');
       return `<div class="lab-row route-actions"><strong>现在位于${rl.labels[test.state]} · 已行动 ${actions.length} 次</strong>${choices}</div>` +
-        delivery(test) + pair(card('这一步怎样影响估计', step +
+        delivery(test) + result(`在${rl.labels[test.state]}，当前推荐：<b>${rl.names[test.preferred]}</b>。${actions.length ? '调整奖励时，会用你走过的路线重新计算。' : '柜台起始估计为 3，其他行动从 0 开始。'}`) + more('查看累计回报的更新和路线比较', pair(card('这一步怎样影响估计', step +
         note('Q 是对未来折扣回报的估计。没送达时，目标还包含下一站合法动作的最高估计；送达后只用本次奖励。')),
       card('同一段经历，两套奖励规则', table(['位置', '行动', '奖励 2', '奖励 ' + reward], cells) +
         result(`在${rl.labels[test.state]}选 Q 最大的动作<br>原奖励 → ${rl.names[base.preferred]}<br>改奖励 → <b>${rl.names[test.preferred]}</b>`) +
-        note('两列只改变就近转交的奖励。并列时按表中顺序选第一项。你可以主动试别的动作，观察新反馈会不会改写推荐。')));
+        note('两列只改变就近转交的奖励。并列时按表中顺序选第一项。你可以主动试别的动作，观察新反馈会不会改写推荐。'))));
     }, name => {
       if (name === 'reset') actions.length = 0;
       else actions.push(name);
+      const delivered = actions.filter(a => a === 'counter').length;
+      window.Studio.hint(root, !actions.length ? '' :
+        name === 'hall' ? '到达前厅。点「柜台送达」，看这次送达会更新哪一个数。' :
+        delivered >= 2 && actions.includes('near') ? '把就近转交奖励慢慢调到 6。观察路口的绿线什么时候转向。' :
+        '再从路口点「走到前厅」。送达后的奖励，什么时候能影响路口的选择？');
     });
   });
 })();

@@ -47,3 +47,44 @@ label.sm-slider { display: grid; grid-template-columns: 1fr auto; align-items: c
   .model figcaption{font-size:15px}
   .sm-live .model{margin-inline:-12px}
 }
+
+.reward-controls{display:flex;align-items:center;gap:24px}
+.reward-controls label{flex:1;max-width:640px}
+.sm-proof{margin-top:16px}
+.sm-proof summary{margin-bottom:14px}
+.sm-live .model{margin-bottom:12px}
+.sm-live figure figcaption{font-size:18px;margin-bottom:8px}
+#activity .sm-grids figure{width:100%}
+#activity .sm-products span{font-size:17px}
+#activity .sm-live>.lab-result{font-size:20px;margin-top:0}
+#activity .sm-live .lab-card:first-child .sm-chart{max-height:45vh}
+#activity .sm-fields{margin-bottom:6px}
+#activity .sm-guess{margin-top:8px}
+#activity>div:has(>.sm-live)>.lab-card>h2:first-child{display:none}
+@media(max-width:650px){
+ .sm-live .model{padding-inline:0}
+ .sm-live .model figcaption{font-size:17px}
+ .sm-live .model svg{font-size:18px}
+ #activity .sm-products span{font-size:16px}
+ #activity .sm-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .sm-fields label{font-size:16px}
+ .reward-controls{gap:8px}
+}
+
+#activity .sm-clouds .sm-chart{max-height:35vh}
+#activity .sm-grids .sm-matrix{max-width:44vh}
+#activity .sm-clouds figcaption{font-weight:600}
+#activity .sm-live .model figcaption{max-width:46em;line-height:1.6}
+#activity .sm-grids figcaption{font-weight:600}
+@media(max-width:640px){
+ #activity .sm-live figure .sm-chart{max-height:30vh}
+ #activity .sm-live .model svg{font-size:19px}
+ #activity .sm-live .model figcaption{font-size:17px}
+ #activity .sm-live .sm-scroll{max-width:100%}
+ #activity .sm-live .sm-grids figure{max-width:310px;margin:auto}
+ #activity .sm-live .sm-grids{gap:14px}
+ #activity .route-actions strong{flex-basis:100%}
+ #activity .route-actions button{padding:9px 8px;font-size:16px}
+ #activity .sm-notice{display:block}
+ #activity .sm-notice input{width:100%}
+}

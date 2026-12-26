@@ -5,16 +5,16 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>动手学 AI · 省实 AI</title>
   <link rel="icon" href="/static/favicon.svg">
-  <link rel="stylesheet" href="/static/studio.css?v=3">
+  <link rel="stylesheet" href="/static/studio.css?v=4">
   <script defer src="/static/nn-attention-core.js"></script>
-  <script defer src="/static/learning-path.js?v=3"></script>
-  <script defer src="/static/studio.js?v=3"></script>
+  <script defer src="/static/learning-path.js?v=4"></script>
+  <script defer src="/static/studio.js?v=4"></script>
 </head>
 <body>
   <header class="mast">
     <div class="wrap">
       <a class="brand" href="#courses"><span aria-hidden="true">✳</span> 省实 AI <b>动手学 AI</b></a>
-      <nav aria-label="站点"><a href="#courses" id="allLessons">全部实验</a><a href="/">返回首页</a></nav>
+      <span id="theme"></span><nav aria-label="站点"><a class="route-link" href="/#courseOverview">课程路线</a><a href="#courses" id="allLessons">全部实验</a><a href="/">返回首页</a></nav>
     </div>
   </header>
   <main class="wrap" id="main">
@@ -48,30 +48,22 @@
     </section>
     <article id="lesson" hidden>
       <header class="lesson-head">
-        <div class="lesson-meta">
-          <a href="/#courseOverview">← 课程路线</a>
-          <span id="theme"></span><span id="source"></span>
-        </div>
         <h1 id="title" tabindex="-1"></h1>
-        <p id="objective"></p>
-        <p id="prerequisite"></p>
+        <button id="focusLab" type="button" aria-pressed="false">放大实验</button>
       </header>
       <section class="workbench" aria-label="课堂实验">
         <div class="study-guide">
-          <div id="guideSteps" role="group" aria-label="操作提示">
-            <button type="button" aria-controls="guideText">先动手</button>
-            <button type="button" aria-controls="guideText">做对照</button>
-          </div>
           <p id="guideText" aria-live="polite"></p>
-          <button id="focusLab" type="button" aria-pressed="false">放大实验</button>
+          <button type="button" id="guideSwitch" aria-controls="guideText">对照提示 →</button>
         </div>
         <div id="activity" aria-label="动手操作"></div>
       </section>
       <aside class="reflection">
-        <h2>对照一下</h2>
-        <p id="compareTask"></p>
         <h2>怎样理解结果</h2>
+        <p id="objective"></p>
         <p id="explanation"></p>
+        <p id="compareTask"></p>
+        <span id="source"></span>
         <details id="reason"><summary>写下我的观察</summary>
         <label id="question" for="notes"></label>
         <textarea id="notes" rows="3" maxlength="1800" placeholder="可以记下一个数字、一处意外，或一个还没想通的问题。"></textarea>

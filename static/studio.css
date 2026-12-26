@@ -142,28 +142,34 @@ main.wrap{padding:32px 0 72px}
 body:has(#lesson:not([hidden])){background:#f7f8fb}
 body:has(#lesson:not([hidden])) .wrap{width:min(1400px,94%)}
 main.wrap:has(#lesson:not([hidden])){padding-top:20px}
-.lesson-meta,.study-guide,#guideSteps{display:flex;align-items:center}
-.lesson-meta{flex-wrap:wrap;gap:6px 18px;color:var(--quiet);font-size:14px;margin-bottom:12px}
-.lesson-meta #source{margin-left:auto;background:none;padding:0}
-.lesson-head{margin-bottom:18px}
-.lesson-head h1{font-size:clamp(25px,3vw,36px)}
-#objective{font-size:clamp(16px,1.35vw,19px);max-width:54em;line-height:1.7}
-#prerequisite:empty{display:none}
-#prerequisite{color:#754112}
+
+body.in-lesson .mast .wrap{padding-block:10px}
+.in-lesson .brand b,body:not(.in-lesson) :is(#theme,.route-link){display:none}
+#theme{font-size:17px;color:var(--quiet);margin-right:auto}
+.lesson-head,.study-guide{display:flex;align-items:center;justify-content:space-between;gap:18px}
+.lesson-head{margin-bottom:14px}
+.lesson-head h1{font-size:clamp(25px,2.6vw,36px);margin:0}
 .workbench{background:white;border:1px solid var(--line);border-radius:16px;box-shadow:0 10px 28px #29245208}
-.study-guide{gap:12px 24px;background:#eeecfa;border-radius:15px 15px 0 0;padding:14px clamp(16px,2vw,34px)}
-#guideSteps{gap:16px}
-.study-guide button{white-space:nowrap;font-size:15px;padding:5px 0;color:#57458b;background:none;border:0;border-radius:0}
-#guideSteps button{border-bottom:2px solid transparent;font-weight:500}
-#guideSteps button[aria-pressed=true]{border-color:currentColor;font-weight:700;color:#412d90}
-#guideText{margin:0;line-height:1.7;font-size:17px;flex:1}
-#focusLab{background:#ffffffb3;padding:6px 12px;border-radius:7px}
-#activity{padding:clamp(16px,2.1vw,36px);font-size:17px}
+.study-guide{background:#eeeafd;border-radius:15px 15px 0 0;padding:14px clamp(16px,2vw,34px)}
+#guideSwitch,#focusLab{white-space:nowrap;font-size:16px;padding:6px 12px;color:#513e97;background:white;border:1px solid #d3cdef}
+#guideSwitch{background:none;border:0}
+#guideText{margin:0;color:#302366;font-weight:650;line-height:1.55;font-size:clamp(20px,1.65vw,24px);flex:1}
+#guideText:before{content:"→";margin-right:.55em;color:var(--accent)}
+#activity{padding:clamp(16px,1.8vw,28px);font-size:18px}
+#activity summary{font-size:17px;cursor:pointer;color:var(--accent)}
+#activity :is(td,th){font-size:17px}
+#activity button:not(:disabled):not(.sm-matrix button){min-height:44px}
+#activity input[type=range]{min-height:32px;cursor:pointer}
+#activity .lab-card>h2{font-size:21px}
+#activity :is(.media-lab,.sd-body) .lab-row:first-child{margin-top:0}
+#activity .lab-note{font-size:17px;line-height:1.65}
+#compareTask{padding-left:1em;border-left:3px solid #7e6fbb}
+#lesson #source{background:transparent;color:var(--quiet);font-size:16px;padding:0;margin-bottom:12px}
 #activity :is(.lab-card,.pl-form,.pl-view){border:0;border-radius:0;padding:0;background:transparent}
 #activity .lab-grid{gap:clamp(20px,3vw,58px)}
-#activity .lab-note{font-size:15px;line-height:1.75}
+
 #activity .lab-result{background:#f0f7f5;color:#185648;border-radius:4px;border-left:3px solid #4a9986}
-#activity :is(.lab-card,.lab-grid)+:is(.lab-card,.lab-grid):not(.lab-grid>*),#activity .sm-live{border-top:1px solid var(--line);margin-top:22px;padding-top:22px}
+#activity :is(.lab-card,.lab-grid)+:is(.lab-card,.lab-grid):not(.lab-grid>*),#activity .sm-live{border-top:1px solid var(--line);margin-top:16px;padding-top:16px}
 #activity .sm-chart{max-width:660px}
 #activity .sm-matrix{max-width:440px}
 #activity .sm-matrix button{font-size:clamp(13px,1.3vw,20px)}
@@ -181,7 +187,9 @@ main.wrap:has(#lesson:not([hidden])){padding-top:20px}
 .reflection h2{margin:24px 0 6px}
 #reason{border-top:1px solid var(--line);margin-top:20px;padding-top:16px}
 #reason summary{color:var(--accent);cursor:pointer;font-weight:600;margin-bottom:12px}
-.lab-only :is(.mast,.lesson-head,.reflection,#adjacent){display:none}
+.lab-only :is(.mast,.lesson-head h1,.reflection,#adjacent){display:none}
+.lab-only .lesson-head{position:fixed;top:12px;right:14px;z-index:6}
+.lab-only .study-guide{padding-right:134px}
 body.lab-only main.wrap:has(#lesson){padding:0;width:100%}
 .lab-only .workbench{border:0;border-radius:0;min-height:100vh}
 .lab-only .study-guide{position:sticky;top:0;z-index:5;border-radius:0}
@@ -193,12 +201,26 @@ body.lab-only main.wrap:has(#lesson){padding:0;width:100%}
 }
 @media(max-width:850px){
  .study-guide{flex-wrap:wrap;justify-content:space-between;gap:8px}
- #guideText{order:3;flex-basis:100%;font-size:16px}
- #activity,#lesson .reflection{font-size:16px}
- .lesson-meta #source{margin-left:0}
+ #guideText{font-size:19px}
+ #guideSwitch{padding:3px;font-size:16px}
+ .in-lesson #theme{display:none}
+ .lesson-head{gap:6px}
+ #focusLab{font-size:16px;padding:5px 8px}
+ #activity :is(td,th){font-size:16px}
+ #activity,.workbench{min-width:0}
+ #activity,#lesson .reflection{font-size:17px}
+
  #activity h2{font-size:19px}
  #activity .lab-grid{grid-template-columns:minmax(0,1fr)}
  #activity .sm-grids{grid-template-columns:1fr}
+}
+@media(max-width:640px){
+ .in-lesson .mast nav{font-size:16px;gap:12px}
+ .in-lesson .brand{font-size:0;gap:0}
+ #guideText{flex-basis:100%}
+ .study-guide{padding:12px 16px;gap:4px}
+ .lab-only .study-guide{padding-right:16px;position:static}
+ .lab-only .lesson-head{position:static;justify-content:end;margin:0;padding:5px 10px}
 }
 @media(max-height:580px){.lab-only .study-guide{position:static}}
 
@@ -234,3 +256,19 @@ body.lab-only main.wrap:has(#lesson){padding:0;width:100%}
 .lab-only #activity .sm-matrix{max-width:620px}
 .lab-only #activity .sd-set img{width:100%}
 #activity .pl-overlay img{aspect-ratio:auto}
+
+#activity .pl-lab{font-size:18px}
+#activity .pl-lab .pl-muted,#activity .pl-lab .pl-service,#activity .pl-examples button{font-size:17px}
+#activity .pl-lab label{margin-top:8px}
+#activity .pl-service{margin:10px 0;background:none;padding:0;color:var(--quiet)}
+#activity .pl-empty{background:#f6f7fc;border:2px dashed #d7d9ea;min-height:380px}
+#activity .pl-empty strong{font-size:18px;color:var(--quiet);font-weight:400}
+#activity .pl-gallery figure:only-child{max-width:55vh}
+#activity .pl-swipe,#activity .pl-overlay{width:min(100%,56vh);margin-inline:auto}
+#activity .pl-actions{margin:12px 0}
+#activity .pl-form textarea{height:6.1em}
+#activity .pl-work{grid-template-columns:minmax(0,45%) minmax(0,1fr);gap:30px}
+@media(max-width:860px){
+ #activity .pl-work{grid-template-columns:minmax(0,1fr)}
+ #activity .pl-empty{display:none}
+}
