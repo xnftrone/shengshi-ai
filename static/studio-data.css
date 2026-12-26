@@ -35,3 +35,14 @@
 .sd-body textarea {margin-block: .5rem}
 .sd-body select {margin-left: .25rem}
 .sd-set select {margin-left: 0}
+
+#sd-results figure{margin:16px 0}
+.mail-map{display:grid;grid-template-columns:repeat(20,minmax(0,1fr));gap:3px;margin:10px 0}
+.mail-map span{display:grid;place-items:center;aspect-ratio:1;background:#e1ecea;border-radius:3px;font-size:clamp(12px,1vw,16px);line-height:1}
+.mail-map .fp{background:#983f1a;color:white}
+.mail-map .fn{background:#5343a1;color:white}
+.photo-share{background:#49446a;height:26px;margin-bottom:22px}
+.photo-share span{display:block;height:100%;background:#f4c669}
+@media(max-width:980px) and (min-width:851px),(max-width:480px){
+ .mail-map{grid-template-columns:repeat(10,minmax(0,1fr))}
+}

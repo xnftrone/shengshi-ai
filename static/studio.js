@@ -111,17 +111,12 @@
   function showGuide(lesson) {
     const [context, first, compare, concept] = lesson.guide;
     $('objective').textContent = context;
-    const steps = [first, compare, concept];
-    const names = ['先动手', '换个条件', '解释结果'];
     const buttons = [...$('guideSteps').querySelectorAll('button')];
     function show(step) {
       buttons.forEach((button,i) => button.setAttribute('aria-pressed', String(i === step)));
-      $('guideText').textContent = steps[step];
+      $('guideText').textContent = step ? compare : first;
     }
-    buttons.forEach((button,i) => {
-      button.textContent = names[i];
-      button.onclick = () => show(i);
-    });
+    buttons.forEach((button,i) => { button.onclick = () => show(i); });
     show(0);
     $('compareTask').textContent = compare;
     $('explanation').textContent = concept;
@@ -131,6 +126,22 @@
     if (prev) $('prerequisite').append('需要之前保存的条纹项目。还没做过？', link(prev.id, '先学「'+prev.title+'」'));
   }
 
+  function focusLab(on) {
+    document.body.classList.toggle('lab-only', on);
+    $('focusLab').setAttribute('aria-pressed', String(on));
+    $('focusLab').textContent = on ? '返回课文' : '放大实验';
+  }
+  $('focusLab').onclick = () => {
+    focusLab(!document.body.classList.contains('lab-only'));
+    $('focusLab').scrollIntoView({block:'nearest'});
+    if (document.body.classList.contains('lab-only')) window.scrollTo(0, 0);
+  };
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && document.body.classList.contains('lab-only')) {
+      focusLab(false);
+      $('focusLab').focus();
+    }
+  });
   let session, current;
   const drafts = new Map();
   function render() {
@@ -143,6 +154,8 @@
     $('lesson').hidden = !current;
     $('activity').replaceChildren();
     document.title = (current?.title || '动手学 AI') + ' · 省实 AI';
+    focusLab(false);
+    $('lesson').dataset.lab = current?.id || '';
     window.scrollTo(0, 0);
     if (!current) {
       if (location.hash && location.hash !== '#courses') history.replaceState(null, '', '#courses');

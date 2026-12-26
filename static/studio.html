@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>动手学 AI · 省实 AI</title>
   <link rel="icon" href="/static/favicon.svg">
-  <link rel="stylesheet" href="/static/studio.css">
+  <link rel="stylesheet" href="/static/studio.css?v=3">
   <script defer src="/static/nn-attention-core.js"></script>
-  <script defer src="/static/learning-path.js"></script>
-  <script defer src="/static/studio.js?v=2"></script>
+  <script defer src="/static/learning-path.js?v=3"></script>
+  <script defer src="/static/studio.js?v=3"></script>
 </head>
 <body>
   <header class="mast">
@@ -48,30 +48,35 @@
     </section>
     <article id="lesson" hidden>
       <header class="lesson-head">
-        <a href="/#courseOverview">← 课程路线</a>
-        <p class="eyebrow" id="theme"></p>
+        <div class="lesson-meta">
+          <a href="/#courseOverview">← 课程路线</a>
+          <span id="theme"></span><span id="source"></span>
+        </div>
         <h1 id="title" tabindex="-1"></h1>
         <p id="objective"></p>
-        <span id="source"></span>
         <p id="prerequisite"></p>
-        <section class="study-guide" aria-label="本课指引">
-          <div id="guideSteps" role="group" aria-label="查看学习步骤">
+      </header>
+      <section class="workbench" aria-label="课堂实验">
+        <div class="study-guide">
+          <div id="guideSteps" role="group" aria-label="操作提示">
             <button type="button" aria-controls="guideText">先动手</button>
-            <button type="button" aria-controls="guideText">换个条件</button>
-            <button type="button" aria-controls="guideText">解释结果</button>
+            <button type="button" aria-controls="guideText">做对照</button>
           </div>
           <p id="guideText" aria-live="polite"></p>
-        </section>
-      </header>
-      <div id="activity" aria-label="动手操作"></div>
+          <button id="focusLab" type="button" aria-pressed="false">放大实验</button>
+        </div>
+        <div id="activity" aria-label="动手操作"></div>
+      </section>
       <aside class="reflection">
-        <h2>换个条件再试一次</h2>
+        <h2>对照一下</h2>
         <p id="compareTask"></p>
-        <details id="reason"><summary>对照实验，看看背后的原理</summary><p id="explanation"></p></details>
-        <h2>用自己的话解释</h2>
+        <h2>怎样理解结果</h2>
+        <p id="explanation"></p>
+        <details id="reason"><summary>写下我的观察</summary>
         <label id="question" for="notes"></label>
         <textarea id="notes" rows="3" maxlength="1800" placeholder="可以记下一个数字、一处意外，或一个还没想通的问题。"></textarea>
         <div class="lab-row"><button id="export" type="button" disabled>下载本课记录</button><span class="lab-note">只下载你写的文字。切换实验前请先保存。</span></div>
+        </details>
       </aside>
       <nav id="adjacent" aria-label="相邻实验"></nav>
     </article>

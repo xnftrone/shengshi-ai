@@ -37,3 +37,13 @@ label.sm-slider { display: grid; grid-template-columns: 1fr auto; align-items: c
   .sm-grids { grid-template-columns: 1fr; }
   .sm-scroll :is(td,th) { padding: .5rem .25rem; font-size: .8rem; }
 }
+
+/* A live illustration spans both columns; exact values remain in the tables. */
+.sm-live .model{margin:0 auto 28px;padding:12px 0 18px;background:#f6f8fc}
+.model svg{display:block;width:100%;max-width:840px;margin:auto;font:14px system-ui,"Microsoft YaHei",sans-serif;fill:var(--ink)}
+.model figcaption{margin:4px auto 0;max-width:53em;padding:0 14px;color:#434c65;font-size:16px;text-align:left}
+@media(max-width:580px){
+  .model svg{font-size:17px}
+  .model figcaption{font-size:15px}
+  .sm-live .model{margin-inline:-12px}
+}

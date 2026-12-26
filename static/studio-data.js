@@ -494,7 +494,11 @@
       const a = evaluate(ta), b = evaluate(tb);
       const cost = r => r.fn * miss + r.fp * falseAlarm;
       const cheaper = cost(a) === cost(b) ? '总扣分相同' : (cost(a) < cost(b) ? 'A' : 'B') + ' 扣分较少';
-      $(root, 'results').innerHTML = table(
+      const inbox = (r, name) => `<figure><figcaption>${name} · 漏掉 ${r.fn} 条广告，误拦 ${r.fp} 条通知</figcaption>
+        <div class="mail-map" aria-hidden="true">${r.rows.map(item =>
+          `<span class="${item.group}" title="${item.id} · ${groups.find(g => g.key === item.group).label}">${item.group === 'fn' ? '漏' : item.group === 'fp' ? '误' : ''}</span>`).join('')}</div></figure>`;
+      $(root, 'results').innerHTML = `<div class="lab-grid">${inbox(a,'A')}${inbox(b,'B')}</div>
+        <p class="lab-note">每格是一条消息，两个方案按相同顺序排列。浅色格判断正确。调高门槛，找到从「误」变成正确、或从正确变成「漏」的位置。</p>` + table(
         ['方案','正确拦截','漏报','误报','正确放行','准确率','精确率','召回率','总扣分'],
         [a,b].map((r,i) => [i ? 'B' : 'A', r.tp, r.fn, r.fp, r.tn, pct(r.accuracy),
           pct(r.precision), pct(r.recall), `${r.fn}×${miss} + ${r.fp}×${falseAlarm} = ${cost(r)}`])) +
@@ -527,7 +531,7 @@
       $(root, 'reveal').innerHTML = `<p>初选 · ${vote}。现在看分组的答对数 / 样本数。</p>
         ${table(['模型','明亮照片','暗光照片','合计'], original.map(m =>
           [m.id, score(m.light), score(m.dark), score(overall(m))]))}
-        <p>A 的暗光难例只占 10%，B 却有 80%。两组内都是 B 答对比例高，为什么合起来排名倒过来了？</p>
+        <p>A 的暗光难例只占 10%，B 却有 80%。虽然 B 在两组中都更准，但它遇到的难题更多。下面让两边拿到相同比例的照片。</p>
         <h2>统一照片比例和计分方法</h2>
         <p>假设组内正确率不变，共 400 张。每错一次扣 1 分，另给需要额外算力的 B 每批加上固定开销。试着把开销从 25 调到 29。</p>
         <div class="lab-row">${slider('light','明亮照片数量',400,240,20)}${slider('fee','B 每批额外扣分',60,25)}</div>
@@ -546,7 +550,8 @@
         });
         const winner = penalties[0] === penalties[1] ? '两者扣分相同' :
           (penalties[0] < penalties[1] ? 'A' : 'B') + ' 扣分更少';
-        $(root, 'balanced').innerHTML = table(
+        $(root, 'balanced').innerHTML = `<p>给 A 和 B 的同一批照片：明亮 ${light} 张，暗光 ${dark} 张</p>
+          <div class="photo-share" aria-hidden="true"><span style="width:${light/4}%"></span></div>` + table(
           ['模型',`明亮 ${light} 张答对`,`暗光 ${dark} 张答对`,'共答对','错误数','总扣分'], rows) +
           `<p class="lab-result">按准确率，B 领先。按总扣分，${winner}。与初选相比，你会改主意吗？</p>`;
       });

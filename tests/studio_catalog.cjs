@@ -38,6 +38,13 @@ async function check(browser, viewport) {
   assert.equal(await page.inputValue('#activity [name=verb]'), '整理');
   assert.match(await page.innerText('#activity'), /57.6%.*7.4%/);
   const observation = '中间词的权重下降，图书的初始向量没变。';
+  await page.click('#focusLab');
+  await page.click('#guideSteps button:last-child');
+  assert.equal(await page.inputValue('#activity [name=verb]'), '整理');
+  assert.equal(await page.locator('#adjacent').isVisible(), false);
+  await page.keyboard.press('Escape');
+  assert.ok(await page.locator('#explanation').isVisible());
+  await page.click('#reason summary');
   await page.fill('#notes',observation);
   const [file] = await Promise.all([page.waitForEvent('download'), page.click('#export')]);
   assert.ok((await fs.readFile(await file.path(), 'utf8')).includes(observation));
@@ -60,6 +67,12 @@ async function check(browser, viewport) {
     await page.waitForFunction(t => document.getElementById('title').innerText === t &&
       document.querySelector('#activity :is(.lab-card,.pl-form)'), title);
     assert.equal(new URL(page.url()).hash, '#' + id);
+    assert.ok(await page.locator('#guideText').innerText());
+    assert.ok(await page.locator('#explanation').innerText());
+    if ([19,20,22,23,24,25,32].includes(id)) {
+      assert.ok(await page.locator('#activity .model svg').isVisible());
+      assert.ok(!(await page.locator('.model').innerHTML()).includes('NaN'));
+    }
     await fit();
   }
   await page.goto(url + '/static/studio.html#999');

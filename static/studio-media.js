@@ -251,31 +251,30 @@
     root.innerHTML = `<div class="lab-grid">
       <section class="lab-card">
         <h2>1　写一个数字</h2>
-        <p>先预测一次。再给同一个字加一笔，观察前两名怎样变化。</p>
         <div class="lab-row">
           <label>我想写的数<select data-intent>${paths.map((_, i) => `<option ${i === 7 ? 'selected' : ''}>${i}</option>`).join('')}</select></label>
           <label>识别方法<select data-engine><option value="local">浏览器模板近邻</option></select></label>
         </div>
-        <canvas class="media-pad" width="240" height="240" aria-label="数字画板，用鼠标或手指书写"></canvas>
         <div class="lab-row">
           <button data-sample class="secondary">载入示例 7</button>
           <button data-long-start class="secondary">载入起笔很长的 1</button>
           <button data-clear class="secondary">清空画板</button>
-          <button data-predict>预测并记录</button>
         </div>
+        <canvas class="media-pad" width="240" height="240" aria-label="数字画板，用鼠标或手指书写"></canvas>
+        <button data-predict>预测并记录</button>
         <p class="lab-note" data-engine-note>正在检查本机数字模型…</p>
         <p class="lab-warn" role="status" data-status></p>
       </section>
       <section class="lab-card">
         <h2>2　对照每次的笔迹和得分</h2>
-        <div data-records>完成预测后会保留原图、目标数字和实际前两名。</div>
+        <div data-records>先看第一名是不是你想写的数。再看它和第二名相差多少。两者很接近时，一个小改动就可能让它们交换位置。</div>
         <details><summary>浏览器怎样比较形状？</summary>
         <p>将笔迹裁去白边，等比例居中到 28 × 28 像素，把每个像素的墨色当作一个数。与下列十个自制模板分别计算余弦相似度，排列出最接近的数字。</p>
         <div class="media-templates"></div>
         <p>即使与某个模板很像，写字的人也可能想写另一个数。试把 1 的起笔横向拉长，再看看第一名。</p></details>
       </section></div>
       <section class="lab-card">
-        <p>试试起笔很长的 1。第一名和你想写的数字一致吗？分数高能保证正确吗？请用同一种方法比较两种写法。</p>
+        <p>如果两次第一名都没变，试试「载入起笔很长的 1」。这个写法和 7 都有一条长横，容易让程序混淆。比较时保持识别方法不变。</p>
         ${exportButton}
       </section>`;
     const canvas = $('.media-pad'), engine = $('[data-engine]'), status = $('[data-status]');
@@ -374,6 +373,8 @@
         const row = document.createElement('div');
         row.className = 'media-prediction';
         row.innerHTML = `<img alt="本次笔迹"><div>${heading}<br><b>${esc(ranking)}</b>
+          <div class="score-bars" aria-hidden="true">${scores.slice(0,2).map(p =>
+            `<div><span>${esc(p.label)}</span><meter min="0" max="1" value="${Number(p.score)}"></meter></div>`).join('')}</div>
           <div class="lab-note">${source}</div></div>`;
         row.querySelector('img').src = canvas.toDataURL();
         if (!records.length) $('[data-records]').replaceChildren();

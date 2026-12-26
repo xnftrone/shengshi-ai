@@ -42,6 +42,10 @@ async function exercise(browser) {
   assert.equal((await rows())[0][2], '0');
 
   await open(19);
+  await control('rate').selectOption('0.5');
+  await control('iteration').fill('6');
+  assert.match(await text(), /已经到达最低点/);
+  await control('rate').selectOption('0.05');
   await action('check').click();
   assert.match(await text(), /先输入/);
   await control('guess').fill('1.2');
@@ -88,7 +92,10 @@ async function exercise(browser) {
   await open(23);
   assert.deepEqual((await rows()).slice(0, 3).map(row => row[3]), ['28.4%', '57.6%', '14%']);
   assert.match(await text(), /「图书」的输出 \(1.218, 0.716\)/);
+  const diagram = () => live.locator('.model svg').textContent();
+  assert.match(await diagram(), /57.6%/);
   await control('verb').selectOption('整理');
+  assert.match(await diagram(), /7.4%/);
   assert.match(await text(), /「图书」的输出 \(0.736, 0.38\)/);
   assert.match(await text(), /查表向量 \(0, 1\) → \(0, 1\)/);
   assert.match(await text(), /点积 3 → -1，权重 57.6% → 7.4%/);
@@ -96,6 +103,7 @@ async function exercise(browser) {
   assert.match(await text(), /查表向量 \(1, 1\) → \(-1, 1\)/);
 
   await open(24);
+  assert.match(await diagram(), /被遮住/);
   const layer = await rows();
   assert.equal(layer[1][2], '(0.33, 0.67, 0)');
   assert.notEqual(layer[1][1], layer[1][2]);
@@ -106,6 +114,7 @@ async function exercise(browser) {
   assert.ok((await rows()).every(row => row[1] === row[2]));
   await control('mask').selectOption('1');
   await control('position').selectOption('2');
+  assert.doesNotMatch(await diagram(), /被遮住/);
   assert.ok((await rows()).every(row => row[1] === row[2]));
 
   await open(25);

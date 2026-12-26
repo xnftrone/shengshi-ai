@@ -137,24 +137,100 @@ main.wrap{padding:32px 0 72px}
 }
 
 .begin-route{display:inline-block;margin-bottom:18px}
-.lesson-head{margin-bottom:16px}
-.lesson-head h1{font-size:clamp(24px,3vw,34px)}
-.lesson-head .eyebrow{margin:12px 0 4px}
-.lesson-head #objective{color:var(--ink);max-width:48em;font-size:17px;line-height:1.7;margin-bottom:8px}
+
+/* One continuous experiment, with its controls and evidence on the same surface. */
+body:has(#lesson:not([hidden])){background:#f7f8fb}
+body:has(#lesson:not([hidden])) .wrap{width:min(1400px,94%)}
+main.wrap:has(#lesson:not([hidden])){padding-top:20px}
+.lesson-meta,.study-guide,#guideSteps{display:flex;align-items:center}
+.lesson-meta{flex-wrap:wrap;gap:6px 18px;color:var(--quiet);font-size:14px;margin-bottom:12px}
+.lesson-meta #source{margin-left:auto;background:none;padding:0}
+.lesson-head{margin-bottom:18px}
+.lesson-head h1{font-size:clamp(25px,3vw,36px)}
+#objective{font-size:clamp(16px,1.35vw,19px);max-width:54em;line-height:1.7}
 #prerequisite:empty{display:none}
-#prerequisite{font-size:14px;margin:10px 0}
-.study-guide{display:grid;grid-template-columns:1fr;align-items:center;gap:10px 24px;padding:14px 20px 18px;margin-top:16px;background:#ece9fa;border-radius:14px}
-#guideSteps{grid-column:1/-1;display:flex;gap:20px;flex-wrap:wrap}
-#guideSteps button{background:none;border:none;color:#584d7e;padding:4px 0;border-radius:0;font-size:14px;line-height:1.6}
+#prerequisite{color:#754112}
+.workbench{background:white;border:1px solid var(--line);border-radius:16px;box-shadow:0 10px 28px #29245208}
+.study-guide{gap:12px 24px;background:#eeecfa;border-radius:15px 15px 0 0;padding:14px clamp(16px,2vw,34px)}
+#guideSteps{gap:16px}
+.study-guide button{white-space:nowrap;font-size:15px;padding:5px 0;color:#57458b;background:none;border:0;border-radius:0}
 #guideSteps button{border-bottom:2px solid transparent;font-weight:500}
-#guideSteps button[aria-pressed=true]{border-color:#6246b7;font-weight:700;color:#46328a}
-#guideSteps button:hover{text-decoration:underline;text-underline-offset:4px}
-#guideText{margin:0;font-weight:500;line-height:1.75}
-#compareTask{line-height:1.75;margin:8px 0 16px}
-#reason{margin-bottom:18px;border-bottom:1px solid var(--line);padding-bottom:16px}
-#reason summary{color:var(--accent);font-weight:600;cursor:pointer}
-#reason p{max-width:50em;line-height:1.9;margin:10px 0 0}
-@media(max-width:640px){
- .study-guide{grid-template-columns:1fr;padding:12px 15px;gap:8px}
- #guideSteps{gap:16px}
+#guideSteps button[aria-pressed=true]{border-color:currentColor;font-weight:700;color:#412d90}
+#guideText{margin:0;line-height:1.7;font-size:17px;flex:1}
+#focusLab{background:#ffffffb3;padding:6px 12px;border-radius:7px}
+#activity{padding:clamp(16px,2.1vw,36px);font-size:17px}
+#activity :is(.lab-card,.pl-form,.pl-view){border:0;border-radius:0;padding:0;background:transparent}
+#activity .lab-grid{gap:clamp(20px,3vw,58px)}
+#activity .lab-note{font-size:15px;line-height:1.75}
+#activity .lab-result{background:#f0f7f5;color:#185648;border-radius:4px;border-left:3px solid #4a9986}
+#activity :is(.lab-card,.lab-grid)+:is(.lab-card,.lab-grid):not(.lab-grid>*),#activity .sm-live{border-top:1px solid var(--line);margin-top:22px;padding-top:22px}
+#activity .sm-chart{max-width:660px}
+#activity .sm-matrix{max-width:440px}
+#activity .sm-matrix button{font-size:clamp(13px,1.3vw,20px)}
+#activity .sm-live:has(.sm-grids)>.lab-grid{grid-template-columns:minmax(0,2fr) minmax(280px,1fr)}
+#activity .sd-set img,#activity #sd-img img{width:min(100%,154px);height:auto}
+#activity .sd-set>*{border:0;padding:.4rem}
+#activity .media-pad{width:clamp(310px,42vh,490px);border:2px dashed #b0a7d0}
+#activity .media-prediction img{width:clamp(74px,8vw,128px);height:auto}
+#activity .media-prediction{padding:14px 0;border-bottom:1px solid var(--line)}
+#activity .media-prediction>div{flex:1}
+#activity .media-notice{width:100%}
+#activity .pl-gallery:has(figure:only-child){grid-template-columns:1fr}
+#activity .pl-gallery img{width:100%;max-height:78vh;object-fit:contain}
+#lesson .reflection{border:0;background:none;padding:0;width:min(820px,100%);margin:40px auto;font-size:18px;line-height:1.9}
+.reflection h2{margin:24px 0 6px}
+#reason{border-top:1px solid var(--line);margin-top:20px;padding-top:16px}
+#reason summary{color:var(--accent);cursor:pointer;font-weight:600;margin-bottom:12px}
+.lab-only :is(.mast,.lesson-head,.reflection,#adjacent){display:none}
+body.lab-only main.wrap:has(#lesson){padding:0;width:100%}
+.lab-only .workbench{border:0;border-radius:0;min-height:100vh}
+.lab-only .study-guide{position:sticky;top:0;z-index:5;border-radius:0}
+.lab-only #activity .media-pad{width:min(100%,58vh)}
+.lab-only #activity .sm-chart{max-width:850px}
+@media(max-width:1050px){
+ #activity .sm-live:has(.sm-grids)>.lab-grid{grid-template-columns:1fr}
+ #activity .sm-grids{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+@media(max-width:850px){
+ .study-guide{flex-wrap:wrap;justify-content:space-between;gap:8px}
+ #guideText{order:3;flex-basis:100%;font-size:16px}
+ #activity,#lesson .reflection{font-size:16px}
+ .lesson-meta #source{margin-left:0}
+ #activity h2{font-size:19px}
+ #activity .lab-grid{grid-template-columns:minmax(0,1fr)}
+ #activity .sm-grids{grid-template-columns:1fr}
+}
+@media(max-height:580px){.lab-only .study-guide{position:static}}
+
+#activity .pl-swipe{margin:0 0 14px}
+#activity .pl-swipe input{padding:0;width:100%;cursor:ew-resize}
+#activity .pl-overlay{position:relative;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#activity .pl-overlay figure{display:contents}
+#activity .pl-overlay img{grid-area:1/1/2/3;max-height:none;margin:0;border-radius:0}
+#activity .pl-overlay figure:first-child img{z-index:1;clip-path:inset(0 calc(100% - var(--split)) 0 0)}
+#activity .pl-overlay::after{content:"";grid-area:1/1/2/3;z-index:2;width:2px;background:white;box-shadow:0 0 4px #222;position:relative;left:clamp(0px,var(--split),100% - 2px);pointer-events:none}
+#activity .pl-overlay :is(figcaption,p,small,button){margin:0;grid-column:1}
+#activity .pl-overlay figure:last-child :is(figcaption,p,small,button){grid-column:2}
+#activity .pl-overlay figcaption{grid-row:2}
+#activity .pl-overlay p{grid-row:3}
+#activity .pl-overlay small{grid-row:4}
+#activity .pl-overlay button{grid-row:5}
+
+#activity .pl-gallery figure:only-child{width:100%;max-width:74vh}
+#activity .route-actions{margin-top:0}
+#activity .sm-live>.lab-grid:has(.sm-clouds){grid-template-columns:1fr}
+#activity .sm-clouds figure{font-size:17px}
+#activity .sm-clouds .sm-chart{max-width:560px}
+#activity #sd-img{width:min(100%,280px)}
+#activity #sd-img img{width:100%}
+@media(max-width:600px){
+ #activity .sm-clouds{grid-template-columns:minmax(0,1fr)}
+ #activity .lab-row label{max-width:100%}
+ #activity .media-prediction{flex-wrap:wrap}
+ #activity .media-prediction>div{min-width:min(180px,100%)}
+}
+
+.lab-only #activity .model svg{max-width:min(1180px,155vh)}
+.lab-only #activity .sm-matrix{max-width:620px}
+.lab-only #activity .sd-set img{width:100%}
+#activity .pl-overlay img{aspect-ratio:auto}

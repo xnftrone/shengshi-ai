@@ -74,6 +74,11 @@ async function check(browser, width, height, mode) {
     await lab.getByText('蓝色茶壶', {exact:true}).click();
   }
   await submitAndCheck(2);
+  if (mode) {
+    const split = lab.locator('.pl-swipe input');
+    await split.fill('75');
+    assert.equal(await lab.locator('.pl-overlay').evaluate(el => el.style.getPropertyValue('--split')), '75%');
+  }
   assert.equal(requests[1].seed === requests[2].seed, mode !== 31);
   assert.equal(requests[1].prompt === requests[2].prompt, mode === 31);
   const png = await download(page, gallery.first().locator('button'));

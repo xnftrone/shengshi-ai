@@ -41,8 +41,11 @@
           <div class="pl-empty">
             <span aria-hidden="true">A　→　B</span>
             <strong>等待第一次生成</strong>
-            <p>生成后可以并排核对两张图片，分别下载原图和本次实验记录。</p>
+            <p>生成后可以对照两张图片，分别下载原图和本次实验记录。</p>
           </div>
+          <label class="pl-swipe" hidden>拖动分界线，对齐同一位置看变化（左 A，右 B）
+            <input type="range" min="0" max="100" value="50">
+          </label>
           <div class="pl-gallery"></div>
           <p class="pl-diff" hidden></p>
           <div class="pl-check" hidden>
@@ -130,6 +133,14 @@
     };
     function showRecords() {
       gallery.replaceChildren();
+      const swipe = get('.pl-swipe');
+      swipe.hidden = !(compose || compare) || records.length !== 2 ||
+        records[0].width !== records[1].width || records[0].height !== records[1].height;
+      gallery.classList.toggle('pl-overlay', !swipe.hidden);
+      const split = swipe.querySelector('input');
+      split.value = 50;
+      split.oninput = () => gallery.style.setProperty('--split', split.value + '%');
+      split.oninput();
       get('.pl-empty').hidden = !!records.length;
       get('.pl-check').hidden = !records.length;
       diff.hidden = records.length < 2;
