@@ -51,9 +51,34 @@
       task:'选一条送书路线，记录每步奖励，看看下一次选择会怎样改变。',
       list:root=>window.RLIntroCourse.showOutline(root),start:root=>window.RLIntroCourse.showFirst(root)}
   ];
+  function learningPath(){
+    const {routes, lessons, last, source}=window.LearningPath;
+    const resume=last();
+    const lesson=resume || routes[0];
+    const url=id=>'/static/studio.html#'+id;
+    const number=id=>String(routes.findIndex(item=>item.id===id)+1).padStart(2,'0');
+    return `<section class="pathway" aria-label="动手学 AI">
+      <div class="pathway-lead">
+        <div><p>${resume?'上次打开':'从这里开始'}　/　第 ${number(lesson.id)} 课　·　${source(lesson.id)}</p>
+          <h1>${esc(lesson.title)}</h1>
+          <p>${esc(lesson.guide[0])}</p>
+          <a class="pathway-go" href="${url(lesson.id)}">${resume?'再进这节课':'开始第一课'} <span aria-hidden="true">→</span></a>
+          ${resume && lesson.id!==routes[0].id?`<a class="pathway-reset" href="${url(routes[0].id)}">从第一课开始</a>`:''}
+        </div>
+        <div class="pathway-first"><strong>进课后先做这件事</strong><p>${esc(lesson.guide[1])}</p></div>
+      </div>
+      <header><h2>课程路线 <small>${routes.length} 课</small></h2>
+        <a class="studio-gate" href="/static/studio.html" target="_blank" rel="noopener">查找课程 ↗</a></header>
+      <div class="pathway-units">${lessons.map(([topic,items],i)=>`
+        <details ${items.some(([id])=>id===lesson.id)?'open':''}>
+          <summary><span>单元 ${i+1}</span>${esc(topic)}<small>${items.length} 课</small></summary>
+          ${items.map(([id,title])=>`<a href="${url(id)}"><span>${number(id)}</span>${esc(title)}<small>${source(id)}</small></a>`).join('')}
+        </details>`).join('')}</div>
+    </section>`;
+  }
   function overview(){
     const total=series.reduce((sum,s)=>sum+s.count,0);
-    return `<header class="course-catalog-title"><h1>课程总览</h1><p>${series.length} 个系列 · ${total} 节课</p></header>
+    return learningPath()+`<header class="course-catalog-title"><h2>拓展讲义</h2><p>${series.length} 个系列 · ${total} 个单元</p></header>
       <div class="course-series-grid">${series.map(s=>`
         <article class="course-series" data-series="${s.view}">
           <header><span data-icon="${s.symbol}"></span><h2>${s.name}</h2><span>${s.count} 节课</span></header>

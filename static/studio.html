@@ -7,17 +7,19 @@
   <link rel="icon" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/studio.css">
   <script defer src="/static/nn-attention-core.js"></script>
-  <script defer src="/static/studio.js"></script>
+  <script defer src="/static/learning-path.js"></script>
+  <script defer src="/static/studio.js?v=2"></script>
 </head>
 <body>
   <header class="mast">
     <div class="wrap">
       <a class="brand" href="#courses"><span aria-hidden="true">✳</span> 省实 AI <b>动手学 AI</b></a>
-      <nav aria-label="站点"><a href="#courses" id="allLessons">全部实验</a><a href="/">返回首页 ↗</a></nav>
+      <nav aria-label="站点"><a href="#courses" id="allLessons">全部实验</a><a href="/">返回首页</a></nav>
     </div>
   </header>
   <main class="wrap" id="main">
     <section id="catalog">
+      <a class="begin-route" href="#12">第一次来？从第 01 课「手写数字会认错吗？」开始 →</a>
       <section class="demo" aria-labelledby="challenge">
         <div>
           <p class="eyebrow">先试一道题　/　注意力机制</p>
@@ -37,7 +39,7 @@
         </div>
       </section>
       <header class="intro">
-        <div><p class="eyebrow" id="summary"></p><h2>选择你感兴趣的问题</h2></div>
+        <div><p class="eyebrow" id="summary"></p><h2>按单元选课</h2></div>
         <label>查找实验<input type="search" id="search" autocomplete="off" placeholder="例如，Transformer、误报"></label>
       </header>
       <nav id="topics" aria-label="按主题筛选"></nav>
@@ -46,17 +48,29 @@
     </section>
     <article id="lesson" hidden>
       <header class="lesson-head">
-        <a href="#courses">← 全部实验</a>
+        <a href="/#courseOverview">← 课程路线</a>
         <p class="eyebrow" id="theme"></p>
         <h1 id="title" tabindex="-1"></h1>
         <p id="objective"></p>
         <span id="source"></span>
+        <p id="prerequisite"></p>
+        <section class="study-guide" aria-label="本课指引">
+          <div id="guideSteps" role="group" aria-label="查看学习步骤">
+            <button type="button" aria-controls="guideText">先动手</button>
+            <button type="button" aria-controls="guideText">换个条件</button>
+            <button type="button" aria-controls="guideText">解释结果</button>
+          </div>
+          <p id="guideText" aria-live="polite"></p>
+        </section>
       </header>
       <div id="activity" aria-label="动手操作"></div>
       <aside class="reflection">
-        <h2>把发现写下来</h2>
+        <h2>换个条件再试一次</h2>
+        <p id="compareTask"></p>
+        <details id="reason"><summary>对照实验，看看背后的原理</summary><p id="explanation"></p></details>
+        <h2>用自己的话解释</h2>
         <label id="question" for="notes"></label>
-        <textarea id="notes" rows="3" maxlength="1800" placeholder="我改变了……第一次……第二次……我的证据是……"></textarea>
+        <textarea id="notes" rows="3" maxlength="1800" placeholder="可以记下一个数字、一处意外，或一个还没想通的问题。"></textarea>
         <div class="lab-row"><button id="export" type="button" disabled>下载本课记录</button><span class="lab-note">只下载你写的文字。切换实验前请先保存。</span></div>
       </aside>
       <nav id="adjacent" aria-label="相邻实验"></nav>

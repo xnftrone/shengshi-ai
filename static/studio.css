@@ -135,3 +135,26 @@ main.wrap{padding:32px 0 72px}
   h2{font-size:20px}
   td,th{padding:6px 5px;font-size:14px}
 }
+
+.begin-route{display:inline-block;margin-bottom:18px}
+.lesson-head{margin-bottom:16px}
+.lesson-head h1{font-size:clamp(24px,3vw,34px)}
+.lesson-head .eyebrow{margin:12px 0 4px}
+.lesson-head #objective{color:var(--ink);max-width:48em;font-size:17px;line-height:1.7;margin-bottom:8px}
+#prerequisite:empty{display:none}
+#prerequisite{font-size:14px;margin:10px 0}
+.study-guide{display:grid;grid-template-columns:1fr;align-items:center;gap:10px 24px;padding:14px 20px 18px;margin-top:16px;background:#ece9fa;border-radius:14px}
+#guideSteps{grid-column:1/-1;display:flex;gap:20px;flex-wrap:wrap}
+#guideSteps button{background:none;border:none;color:#584d7e;padding:4px 0;border-radius:0;font-size:14px;line-height:1.6}
+#guideSteps button{border-bottom:2px solid transparent;font-weight:500}
+#guideSteps button[aria-pressed=true]{border-color:#6246b7;font-weight:700;color:#46328a}
+#guideSteps button:hover{text-decoration:underline;text-underline-offset:4px}
+#guideText{margin:0;font-weight:500;line-height:1.75}
+#compareTask{line-height:1.75;margin:8px 0 16px}
+#reason{margin-bottom:18px;border-bottom:1px solid var(--line);padding-bottom:16px}
+#reason summary{color:var(--accent);font-weight:600;cursor:pointer}
+#reason p{max-width:50em;line-height:1.9;margin:10px 0 0}
+@media(max-width:640px){
+ .study-guide{grid-template-columns:1fr;padding:12px 15px;gap:8px}
+ #guideSteps{gap:16px}
+}
