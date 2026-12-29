@@ -66,6 +66,30 @@ def split_images(images,classes,fraction):
     return train,validation
 
 
+def _held_out_from_history(root, prior, validation):
+    """Rebuild past splits from frozen snapshots before reusing learned weights."""
+    from .workshop import get_model
+    held_out = {row['sha256'] for row in validation}
+    checked, revisions = set(), set()
+    try:
+        while prior['id'] not in checked:
+            checked.add(prior['id'])
+            revision = int(prior['revision'])
+            if revision not in revisions:
+                snapshot = json.loads((root / 'versions' / f'v{revision}.json').read_text(encoding='utf-8'))
+                train, _ = split_images(snapshot['samples'], snapshot['classes'], prior['settings']['validation_split'])
+                if any(row['sha256'] in held_out for row in train):
+                    return False
+                revisions.add(revision)
+            if not prior.get('resumed_from'):
+                return True
+            prior, _ = get_model(prior['resumed_from'])
+    except (OSError, ValueError, KeyError, TypeError):
+        # If older records cannot prove the split, start with the base weights.
+        return False
+    return False
+
+
 def prepare(project_id,settings,continue_training=False):
     from . import workshop as work
     from .dataset_library import save_version
@@ -80,32 +104,42 @@ def prepare(project_id,settings,continue_training=False):
     root=work.WORK_ROOT/dataset_id
     snapshot=json.loads((root/'versions'/f'v{version["revision"]}.json').read_text(encoding='utf-8'))
     train,val=split_images(snapshot['samples'],classes,settings['validation_split'])
-    model_id=uuid.uuid4().hex[:12]
-    artifacts=model_root/('detector-'+model_id); artifacts.mkdir(parents=True)
-    dataset=artifacts/'work'/'dataset'; mapping={item['id']:index for index,item in enumerate(classes)}
-    for partition,images in [('train',train),('val',val)]:
-        for folder in ['images','labels']:(dataset/folder/partition).mkdir(parents=True,exist_ok=True)
-        for image in images:
-            shutil.copy2(root/'blobs'/image['sha256'],dataset/'images'/partition/(image['id']+'.jpg'))
-            lines=[]
-            for box in image['boxes']:
-                lines.append(f'{mapping[box["class_id"]]} {box["x"]+box["width"]/2:.8f} {box["y"]+box["height"]/2:.8f} {box["width"]:.8f} {box["height"]:.8f}')
-            (dataset/'labels'/partition/(image['id']+'.txt')).write_text('\n'.join(lines),encoding='utf-8')
-    # JSON is valid YAML, including Unicode paths and quoted student labels.
-    specification=dataset/'dataset.yaml'
-    specification.write_text(json.dumps({'path':str(dataset.resolve()),'train':'images/train','val':'images/val',
-                                         'names':{index:f'class_{index}' for index,item in enumerate(classes)}},ensure_ascii=False),encoding='utf-8')
+    mapping={item['id']:index for index,item in enumerate(classes)}
     weights=CHECKPOINTS/'workshop_yolo11n/yolo11n.pt'; resumed=None
     if continue_training and project.get('latest_model_id'):
         prior,prior_root=work.get_model(project['latest_model_id'])
         if (prior.get('algorithm')=='yolo11n-detection-v2' and prior.get('dataset_id')==dataset_id
                 and prior.get('class_ids')==list(mapping) and prior.get('labels')==[c['label'] for c in classes]
-                and prior['settings']['validation_split']==settings['validation_split']):
+                and prior['settings']['validation_split']==settings['validation_split']
+                and _held_out_from_history(root, prior, val)):
             weights=prior_root/('detector-'+prior['id'])/'best.pt'; resumed=prior['id']
-    if not weights.is_file():raise ValueError('缺少 YOLO11n 预训练权重，请完整复制便携版。')
-    job={'weights':str(weights.resolve()),'output':str((artifacts/'work').resolve()),'data':str(specification.resolve()),
-         'settings':settings,'labels':[item['label'] for item in classes],'training_count':len(train)}
-    job_path=artifacts/'job.json'; data.atomic(job_path,job)
+    if not weights.is_file():
+        if resumed:
+            raise ValueError('缺少上次检测模型权重，请关闭“继续训练”后重试。')
+        raise ValueError('缺少 YOLO11n 预训练权重，请完整复制便携版。')
+    model_id=uuid.uuid4().hex[:12]
+    artifacts=model_root/('detector-'+model_id); artifacts.mkdir(parents=True)
+    try:
+        dataset=artifacts/'work'/'dataset'
+        for partition,images in [('train',train),('val',val)]:
+            for folder in ['images','labels']:(dataset/folder/partition).mkdir(parents=True,exist_ok=True)
+            for image in images:
+                shutil.copy2(root/'blobs'/image['sha256'],dataset/'images'/partition/(image['id']+'.jpg'))
+                lines=[]
+                for box in image['boxes']:
+                    lines.append(f'{mapping[box["class_id"]]} {box["x"]+box["width"]/2:.8f} {box["y"]+box["height"]/2:.8f} {box["width"]:.8f} {box["height"]:.8f}')
+                (dataset/'labels'/partition/(image['id']+'.txt')).write_text('\n'.join(lines),encoding='utf-8')
+        # JSON is valid YAML, including Unicode paths and quoted student labels.
+        specification=dataset/'dataset.yaml'
+        specification.write_text(json.dumps({'path':str(dataset.resolve()),'train':'images/train','val':'images/val',
+                                             'names':{index:f'class_{index}' for index,item in enumerate(classes)}},ensure_ascii=False),encoding='utf-8')
+        job={'weights':str(weights.resolve()),'output':str((artifacts/'work').resolve()),'data':str(specification.resolve()),
+             'settings':settings,'labels':[item['label'] for item in classes],'training_count':len(train)}
+        job_path=artifacts/'job.json'; data.atomic(job_path,job)
+    except Exception:
+        # Preparation may fail before train() owns the job (for example, a failed copy).
+        shutil.rmtree(artifacts)
+        raise
     return {'id':model_id,'artifacts':artifacts,'job':job_path,'classes':classes,'version':version,'train':train,'val':val,
             'project_id':project_id,'dataset_id':dataset_id,'resumed':resumed,'model_root':model_root}
 
@@ -146,13 +180,16 @@ def train(project_id,values,continue_training,progress):
                'training_strategy':result['training_strategy'],
                'best_epoch':max(curve,key=lambda p:p['map50_95'])['epoch'] if curve else None,
                'created_at':datetime.now(timezone.utc).isoformat(timespec='microseconds')}
-        data.atomic(task['model_root']/('model-'+model['id']+'.json'),model)
         shutil.rmtree(artifacts/'work'); task['job'].unlink()
+        data.atomic(task['model_root']/('model-'+model['id']+'.json'),model)
         return model
     except Exception:
         # Failed attempts contain only a diagnostic, never another copy of source samples.
-        if (artifacts/'work').exists():shutil.rmtree(artifacts/'work')
-        if task['job'].exists():task['job'].unlink()
+        if (artifacts/'training-error.log').is_file():
+            shutil.rmtree(artifacts/'work')
+            task['job'].unlink(missing_ok=True)
+        else:
+            shutil.rmtree(artifacts)
         raise
 
 
@@ -162,7 +199,11 @@ def predict(model,root,content):
         with Image.open(io.BytesIO(content)) as source: pixels,image,transform=image_input(source,model['settings']['image_size'])
     except Exception as exc:raise ValueError('请上传有效的新测试图片。') from exc
     options=ort.SessionOptions();options.intra_op_num_threads=4;options.inter_op_num_threads=1
-    session=ort.InferenceSession(str(root/('detector-'+model['id'])/'model.onnx'),options,providers=['CPUExecutionProvider'])
+    file=root/('detector-'+model['id'])/'model.onnx'
+    try:
+        session=ort.InferenceSession(str(file),options,providers=['CPUExecutionProvider'])
+    except Exception as exc:
+        raise ValueError('无法加载检测模型文件，请重新训练或选择其他训练记录。') from exc
     output=session.run(None,{session.get_inputs()[0].name:pixels})[0]
     objects=decode(output,model['labels'],image.size,transform)
     draw=ImageDraw.Draw(image)
@@ -180,10 +221,18 @@ def predict(model,root,content):
 def export(model_id,format):
     from .workshop import get_model
     model,root=get_model(model_id); artifacts=root/('detector-'+model_id)
-    if format in ('pt','onnx'):return (artifacts/('best.pt' if format=='pt' else 'model.onnx')).read_bytes(),format
+    file = artifacts / ('best.pt' if format == 'pt' else 'model.onnx')
+    try:
+        if format in ('pt','onnx'):
+            return file.read_bytes(), format
+    except OSError as exc:
+        raise ValueError(f'无法读取检测模型 {file.name}，请检查训练记录或重新训练。') from exc
     output=io.BytesIO()
     with zipfile.ZipFile(output,'w',zipfile.ZIP_DEFLATED) as archive:
-        archive.write(artifacts/'model.onnx','model.onnx')
+        try:
+            archive.write(file, 'model.onnx')
+        except OSError as exc:
+            raise ValueError('无法读取检测模型 model.onnx，请检查训练记录或重新训练。') from exc
         archive.writestr('labels.json',json.dumps(model['labels'],ensure_ascii=False,indent=2))
         archive.writestr('student-model.json',json.dumps(model,ensure_ascii=False,indent=2))
         archive.writestr('preprocessing.json',json.dumps({'image_size':model['settings']['image_size'],'color':'RGB','range':[0,1],
@@ -194,6 +243,8 @@ from pathlib import Path
 from PIL import Image
 import onnxruntime as ort
 from detection_infer import image_input,decode
+if hasattr(sys.stdout, 'reconfigure'):
+    sys.stdout.reconfigure(encoding='utf-8')
 root=Path(__file__).resolve().parent
 model=json.loads((root/'student-model.json').read_text(encoding='utf-8'))
 pixels,image,transform=image_input(Image.open(sys.argv[1]),model['settings']['image_size'])

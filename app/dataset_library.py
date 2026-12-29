@@ -67,6 +67,12 @@ def rename(dataset_id, name):
     name = work._safe(name, '')
     if not name:
         raise ValueError('请给数据集起一个名称。')
+    # Projects created directly in the workshop originally share dataset.json.
+    # Preserve their old display name before updating the canonical dataset.
+    if (name != meta['name'] and not meta.get('library_only') and
+            not (work.WORK_ROOT / 'projects' / dataset_id / 'project.json').is_file()):
+        project, _ = work._project(dataset_id)
+        work._save_project(project)
     meta['name'] = name
     meta['updated_at'] = datetime.now(timezone.utc).isoformat(timespec='seconds')
     work._save_meta(meta)

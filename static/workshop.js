@@ -38,6 +38,18 @@
   async function request(url, options) {
     return readResult(await fetchWorkshop(url, options));
   }
+  async function download(url, name) {
+    const response = await fetchWorkshop(url);
+    if (response.headers.get('content-type')?.includes('text/html')) throw new Error('导出失败，请检查本机服务后重试。');
+    const blob = await response.blob();
+    const link = el('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  }
   const fields = values => new URLSearchParams(values);
   function renderCurves(points, bestEpoch) {
     trainingCurve = points;
@@ -112,8 +124,11 @@
         let index; while ((index = buffer.indexOf('\n')) >= 0) { const line = buffer.slice(0,index); buffer = buffer.slice(index+1); handle(line); }
       }
       buffer += decoder.decode(); if (buffer.trim()) handle(buffer);
+    } catch (error) {
+      if (error instanceof TypeError) throw new Error('训练连接已中断。后台训练可能仍在运行，请稍后从历史训练记录查看结果。');
+      throw error;
     } finally { reader.releaseLock(); }
-    if (!result) throw new Error('训练连接已中断。后台训练可能仍在运行，请稍后从历史训练记录查看结果。');
+    if (!result?.id) throw new Error('训练连接已中断。后台训练可能仍在运行，请稍后从历史训练记录查看结果。');
     return result;
   }
   async function action(work) {
@@ -177,8 +192,16 @@
     $('workshopHistoryButton').classList.remove('active'); $('workshopHistoryButton').setAttribute('aria-pressed', 'false');
   }
   async function loadProjects() {
-    datasets = await request('/api/workshop/datasets'); renderProjects(); renderHistory();
-    if (window.DatasetLibrary) { sources = await request('/api/datasets'); renderSources(); }
+    const items = await request('/api/workshop/datasets');
+    if (!Array.isArray(items)) throw new Error('无法读取项目列表，请刷新重试。');
+    datasets = items;
+    renderProjects(); renderHistory();
+    if (window.DatasetLibrary) {
+      const available = await request('/api/datasets');
+      if (!Array.isArray(available)) throw new Error('无法读取数据集列表，请刷新重试。');
+      sources = available;
+      renderSources();
+    }
   }
   function renderSources() {
     const select = $('workshopSourceSelect'), prior = select.value; select.replaceChildren(el('option', '', '选择已有数据集')); select.firstChild.value = '';
@@ -191,21 +214,28 @@
     datasets.filter(item => item.kind === kind).forEach(item => { const option = el('option', '', `${item.name} · ${item.sample_count} 个样本`); option.value = item.id; root.append(option); });
     if (dataset) root.value = dataset.id;
   }
-  async function ensureDataset() {
+  async function ensureDataset(newProject = false) {
     const name = $('workshopName').value.trim();
     if (!name) { $('workshopName').focus(); throw new Error('请先给这个训练项目起一个名称。'); }
-    if (dataset) {
+    if (dataset && !newProject) {
       if (dataset.name !== name) dataset = await request(`/api/workshop/datasets/${dataset.id}`, {method: 'PATCH', body: fields({name})});
       return;
     }
-    dataset = await request('/api/workshop/datasets', {method: 'POST', body: fields({name, kind})});
+    const created = await request('/api/workshop/datasets', {method: 'POST', body: fields({name, kind})});
+    if (dataset) { reset(); $('workshopName').value = name; }
+    dataset = created;
     for (const group of groups) await request(`/api/workshop/datasets/${dataset.id}/classes`, {method: 'POST', body: fields({label: group.label})});
     dataset = (await request(`/api/workshop/datasets/${dataset.id}`)).dataset;
     await loadProjects(); updateSummary();
   }
   async function refreshSamples() {
     const detail = await request(`/api/workshop/datasets/${dataset.id}`);
-    dataset = detail.dataset; groups = detail.classes; renderClasses(); updateSummary(); await loadProjects();
+    // Saving a class reorders the list. Keep pending text with its label.
+    const drafts = new Map(groups.map(group => [group.label, group.draft]));
+    dataset = detail.dataset;
+    groups = detail.classes;
+    for (const group of groups) group.draft = drafts.get(group.label);
+    renderClasses(); updateSummary(); await loadProjects();
   }
   function showMetrics(result) {
     const root = $('workshopMetrics'); root.hidden = false; root.replaceChildren();
@@ -293,15 +323,22 @@
       const remove = button('删除项目', () => {
         const existing = card.querySelector('.history-delete'); if (existing) return;
         const confirmation = el('div', 'history-delete'); confirmation.append(el('p', '', `删除“${item.name}”？该项目的模型和分享链接会删除，数据集和样本会保留在“数据集”菜单。`));
-        confirmation.append(button('确认删除此项目', () => action(async () => { await request(`/api/workshop/datasets/${item.id}`, {method: 'DELETE'}); if (dataset?.id === item.id) { dataset = null; model = null; } await loadProjects(); toast('项目已删除。'); }), 'history-danger'), button('取消', () => confirmation.remove(), 'workshop-link-button')); card.append(confirmation);
+        confirmation.append(button('确认删除此项目', () => action(async () => {
+          await request(`/api/workshop/datasets/${item.id}`, {method: 'DELETE'});
+          if (dataset?.id === item.id) { dataset = null; model = null; }
+          window.DetectionWorkshop.forget(item.id);
+          window.TabularWorkshop.forget(item.id);
+          await loadProjects(); toast('项目已删除。');
+        }), 'history-danger'), button('取消', () => confirmation.remove(), 'workshop-link-button')); card.append(confirmation);
       }, 'history-delete-button'); actions.append(remove); card.append(actions); root.append(card);
     });
     setControls();
   }
   async function showHistory() {
     if(window.DetectionAnnotator?.locked||window.DetectionWorkshop?.locked||window.TabularWorkshop?.locked){toast('请等待保存或训练完成。');return;}
+    if (locked) return;
     window.DetectionWorkshop?.leave();window.TabularWorkshop?.leave();
-    if (locked) return; stopMedia(); historyView = true;
+    stopMedia(); historyView = true;
     $('workshopEditor').hidden = true; $('workshopHistory').hidden = false;
     $('workshopTitle').textContent = '历史训练记录'; $('workshopDescription').textContent = '每一个项目、每一次学习，都可以从这里继续。';
     document.querySelectorAll('#workshopSecondaryNav .secondary-item').forEach(node => { const active = node.id === 'workshopHistoryButton'; node.classList.toggle('active', active); node.setAttribute('aria-pressed', String(active)); });
@@ -315,9 +352,10 @@
       input.addEventListener('change', () => action(async () => {
         const next = input.value.trim();
         if (!next || groups.some(other => other !== group && other.label === next)) { input.value = group.label; throw new Error('类别名称不能为空或重复。'); }
+        if (next === group.label) { input.value = next; return; }
         if (dataset) {
           await request(`/api/workshop/datasets/${dataset.id}/classes`, {method: 'POST', body: fields({label: next, previous: group.label})});
-          invalidate(); await refreshSamples();
+          group.label = next; invalidate(); await refreshSamples();
         } else { group.label = next; invalidate(); renderClasses(); }
       }).then(() => { input.value = group.label; }));
       const remove = button('×', () => action(async () => {
@@ -331,13 +369,13 @@
       const body = el('div', 'tm-class-body');
       if (kind === 'sentiment') {
         const text = el('textarea', 'tm-text-input'); text.rows = 3; text.placeholder = `输入“${group.label}”的句子，每行一条`; text.setAttribute('aria-label', `${group.label} 的训练文本`);
+        text.value = group.draft || '';
+        text.addEventListener('input', () => { group.draft = text.value; });
         const add = button('添加文本样本', () => action(async () => {
           const lines = text.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
           if (!lines.length) throw new Error('请先输入训练句子。');
           if (lines.length > 100) throw new Error('每次最多添加 100 条文本。');
-          await ensureDataset(); invalidate();
-          try { for (const line of lines) { const form = new FormData(); form.append('label', group.label); form.append('text', line); await request(`/api/workshop/datasets/${dataset.id}/samples`, {method: 'POST', body: form}); } }
-          finally { await refreshSamples(); }
+          await addSentences(group, lines, text);
         }), 'tm-sample-button', 'text');
         const importFile = el('input'); importFile.type = 'file'; importFile.accept = '.csv,.txt'; importFile.hidden = true;
         importFile.addEventListener('change', () => action(async () => {
@@ -353,9 +391,7 @@
             const comma = line.indexOf(','); return useLabelColumn && comma >= 0 ? line.slice(comma + 1).replace(/^"|"$/g, '').replace(/""/g, '"') : line.replace(/^"|"$/g, '').replace(/""/g, '"');
           });
           if (!values.length || values.length > 1000) throw new Error('每次导入 1–1000 条文本。');
-          await ensureDataset(); invalidate();
-          try { for (const value of values) { const form = new FormData(); form.append('label', group.label); form.append('text', value); await request(`/api/workshop/datasets/${dataset.id}/samples`, {method: 'POST', body: form}); } }
-          finally { await refreshSamples(); }
+          await addSentences(group, values);
         }));
         body.append(text, add, button('导入 CSV / TXT', () => importFile.click(), 'tm-sample-button', 'upload'), importFile);
       } else {
@@ -381,18 +417,42 @@
     });
     updateSummary();
   }
+  async function addSentences(group, lines, editor) {
+    await ensureDataset();
+    let saved = 0;
+    try {
+      for (const line of lines) {
+        const form = new FormData();
+        form.append('label', group.label);
+        form.append('text', line);
+        await request(`/api/workshop/datasets/${dataset.id}/samples`, {method: 'POST', body: form});
+        saved++;
+        if (saved === 1) invalidate();
+      }
+    } catch (error) {
+      if (!editor) group.draft = [group.draft, ...lines.slice(saved)].filter(Boolean).join('\n');
+      throw new Error(`已添加 ${saved}/${lines.length} 条，剩余内容已保留，请核对后重试。${error.message}`);
+    } finally {
+      if (editor) editor.value = group.draft = lines.slice(saved).join('\n');
+      if (saved) await refreshSamples();
+      else if (!editor) renderClasses();
+    }
+  }
   async function uploadFiles(group, files) {
     if (!files.length) return;
     if (files.length > 500) throw new Error('每次最多上传 500 个样本。');
-    await ensureDataset(); invalidate();
+    await ensureDataset();
+    let saved = 0;
     try {
       for (const file of files) {
         if (file.size > 8 * 1024 * 1024) throw new Error(`“${file.name}”超过 8 MB。`);
         const form = new FormData(); form.append('label', group.label);
         form.append('sample', kind === 'voice' ? await window.WorkshopAudio.convert(file) : file, kind === 'voice' ? 'sample.wav' : file.name);
         await request(`/api/workshop/datasets/${dataset.id}/samples`, {method: 'POST', body: form});
+        saved++;
+        if (saved === 1) invalidate();
       }
-    } finally { await refreshSamples(); }
+    } finally { if (saved) await refreshSamples(); }
   }
   async function openCamera(body, group) {
     if (locked) return;
@@ -422,26 +482,39 @@
     return action(async () => {
       control.textContent = '正在录音，请发声…'; control.classList.add('recording');
       try {
-        const audio = await captureAudio(); await ensureDataset(); invalidate();
+        const audio = await captureAudio(); await ensureDataset();
         const form = new FormData(); form.append('label', group.label); form.append('sample', audio, 'recording.wav');
-        await request(`/api/workshop/datasets/${dataset.id}/samples`, {method: 'POST', body: form}); await refreshSamples();
+        await request(`/api/workshop/datasets/${dataset.id}/samples`, {method: 'POST', body: form}); invalidate(); await refreshSamples();
       } finally { control.textContent = '录制 1.5 秒'; control.classList.remove('recording'); }
     });
+  }
+  function clearPrediction() {
+    $('workshopPredictionBars').replaceChildren();
+    $('workshopOutput').textContent = '';
+    $('workshopOutput').hidden = true;
   }
   function renderPreview() {
     if (previewUrl) URL.revokeObjectURL(previewUrl); previewUrl = null; predictionFile = null;
     const root = $('workshopPreviewForm'); root.replaceChildren();
     if (kind === 'sentiment') {
-      const text = el('textarea'); text.id = 'workshopTestText'; text.rows = 4; text.placeholder = '输入一句未参与训练的新句子…'; text.setAttribute('aria-label', '新的测试文本'); root.append(text);
+      const text = el('textarea'); text.id = 'workshopTestText'; text.addEventListener('input', clearPrediction); text.rows = 4; text.placeholder = '输入一句未参与训练的新句子…'; text.setAttribute('aria-label', '新的测试文本'); root.append(text);
     } else {
       const label = el('label', 'tm-preview-input'); const glyph = el('span'); glyph.innerHTML = icon(kind === 'image' ? 'image-plus' : 'mic');
       const file = el('input'); file.type = 'file'; file.accept = kind === 'image' ? 'image/*' : 'audio/*'; file.id = 'workshopTestFile'; file.setAttribute('aria-label', '选择新的测试样本');
-      file.addEventListener('change', () => action(async () => { const chosen = file.files?.[0]; if (!chosen) return; predictionFile = kind === 'voice' ? await window.WorkshopAudio.convert(chosen) : chosen; showPreviewFile(); }));
+      file.addEventListener('change', () => action(async () => {
+        const chosen = file.files?.[0];
+        if (!chosen) return;
+        clearPrediction();
+        predictionFile = null;
+        $('workshopTestMedia').hidden = true;
+        predictionFile = kind === 'voice' ? await window.WorkshopAudio.convert(chosen) : chosen;
+        showPreviewFile();
+      }));
       label.append(glyph, el('span', '', kind === 'image' ? '上传一张新的测试图片' : '上传一段新的测试声音'), file); root.append(label);
-      if (kind === 'voice') root.append(button('录制测试声音（1.5 秒）', event => action(async () => { const control = event.currentTarget; control.textContent = '正在录音…'; try { predictionFile = await captureAudio(); showPreviewFile(); } finally { control.textContent = '录制测试声音（1.5 秒）'; } }), 'tm-sample-button', 'mic'));
+      if (kind === 'voice') root.append(button('录制测试声音（1.5 秒）', event => action(async () => { const control = event.currentTarget; control.textContent = '正在录音…'; try { predictionFile = await captureAudio(); clearPrediction(); $('workshopTestFile').value = ''; showPreviewFile(); } finally { control.textContent = '录制测试声音（1.5 秒）'; } }), 'tm-sample-button', 'mic'));
       const media = el(kind === 'image' ? 'img' : 'audio', kind === 'image' ? 'tm-preview-image' : ''); media.id = 'workshopTestMedia'; media.hidden = true; if (kind === 'voice') { media.controls = true; media.style.width = '100%'; } else media.alt = '新的测试图片'; root.append(media);
     }
-    const actual = el('select'); actual.id = 'workshopActualLabel'; actual.setAttribute('aria-label', '测试样本的真实类别（可选）'); actual.style.cssText = 'width:100%;margin:10px 0;padding:8px;border:1px solid #e8e0ef;border-radius:6px;color:#9a84aa;font-size:10px;background:#fff';
+    const actual = el('select'); actual.id = 'workshopActualLabel'; actual.addEventListener('change', clearPrediction); actual.setAttribute('aria-label', '测试样本的真实类别（可选）'); actual.style.cssText = 'width:100%;margin:10px 0;padding:8px;border:1px solid #e8e0ef;border-radius:6px;color:#9a84aa;font-size:10px;background:#fff';
     actual.append(el('option', '', '真实类别（可选，用于核对）')); actual.firstChild.value = '';
     groups.forEach(group => { const option = el('option', '', group.label); option.value = group.label; actual.append(option); }); root.append(actual);
   }
@@ -452,6 +525,7 @@
   async function train() {
     await action(async () => {
       if (groups.length < 2 || groups.some(group => !group.samples.length)) throw new Error('至少两个类别，并且每个类别都需要样本。');
+      let completed = false;
       stopMedia(); renderCurves([]); $('workshopProgress').hidden = false; $('workshopModelStatus').textContent = '训练中，请稍等…';
       try {
         await ensureDataset();
@@ -461,16 +535,27 @@
           text_backbone: $('workshopTextBackbone').value || 'tfidf', stream: 'true'};
         const epochs = Number(settings.epochs);
         if (!Number.isInteger(epochs) || epochs < 1 || epochs > 300) throw new Error('训练轮次应为 1–300 的整数。');
-        model = await trainStream(`/api/workshop/datasets/${dataset.id}/train`, {method: 'POST', body: fields(settings)});
+        const trained = await trainStream(`/api/workshop/datasets/${dataset.id}/train`, {method: 'POST', body: fields(settings)});
+        if (!trained?.id) throw new Error('未收到完整模型，请到历史训练记录核对结果。');
+        model = trained;
+        completed = true;
         $('workshopModelStatus').textContent = `训练完成 · ${model.sample_count} 个样本 · 训练集准确率 ${Math.round(model.accuracy * 100)}%`;
         $('workshopPreviewBadge').textContent = '模型已就绪'; $('workshopPreviewEmpty').hidden = true;
         $('workshopOutput').hidden = false; $('workshopOutput').textContent = '训练完成！添加一个新样本，试试模型的判断。';
         $('workshopShare').hidden = true; $('workshopPredictionBars').replaceChildren(); renderPreview();
         $('voiceGame').hidden = kind !== 'voice';
-        showMetrics(model); $('workshopContinueTraining').checked = true; await loadProjects();
-        const refreshed = datasets.find(item => item.id === dataset.id); if (refreshed) dataset = refreshed; updateSummary();
+        showMetrics(model); $('workshopContinueTraining').checked = true;
         renderCurves(model.curve || trainingCurve, model.best_epoch); updateGameLabels();
-      } catch (error) { $('workshopModelStatus').textContent = '训练未完成，请检查样本后重试'; throw error; }
+        await loadProjects();
+        const refreshed = datasets.find(item => item.id === dataset.id); if (refreshed) dataset = refreshed; updateSummary();
+      } catch (error) {
+        if (completed) $('workshopModelStatus').textContent += '。项目列表刷新失败，请稍后刷新历史记录。';
+        else {
+          renderCurves(model?.curve || [], model?.best_epoch);
+          $('workshopModelStatus').textContent = '本次训练未完成。' + error.message + (model ? ' 仍可使用上次的模型。' : '');
+        }
+        throw error;
+      }
       finally { $('workshopProgress').hidden = true; }
     });
   }
@@ -480,8 +565,16 @@
       const form = new FormData();
       if (kind === 'sentiment') { const text = $('workshopTestText').value.trim(); if (!text) throw new Error('请先输入新的测试句子。'); form.append('text', text); }
       else { if (!predictionFile) throw new Error('请先上传或录制一个新的测试样本。'); if (predictionFile.size > 8 * 1024 * 1024) throw new Error('测试样本不能超过 8 MB。'); form.append('sample', predictionFile, kind === 'voice' ? 'test.wav' : 'test.jpg'); }
+      clearPrediction();
       $('workshopOutput').hidden = false; $('workshopOutput').textContent = '正在测试…';
-      const result = await request(`/api/workshop/models/${model.id}/evaluate`, {method: 'POST', body: form});
+      let result;
+      try {
+        result = await request(`/api/workshop/models/${model.id}/evaluate`, {method: 'POST', body: form});
+        if (typeof result?.label !== 'string') throw new Error('没有收到预测结果，请重试。');
+      } catch (error) {
+        $('workshopOutput').textContent = '测试未完成。' + error.message;
+        throw error;
+      }
       const actual = $('workshopActualLabel').value;
       $('workshopOutput').textContent = `预测：${result.label}${actual ? ` · ${actual === result.label ? '判断正确 ✓' : `实际为“${actual}”，可补充训练样本后重试`}` : ''}`;
       const root = $('workshopPredictionBars'); root.replaceChildren();
@@ -557,10 +650,10 @@
   }
   document.querySelectorAll('#workshopSecondaryNav [data-kind]').forEach(node => node.addEventListener('click', () => {
     if(window.DetectionAnnotator?.locked||window.DetectionWorkshop?.locked||window.TabularWorkshop?.locked){toast('请等待保存或训练完成。');return;}
+    if (locked) { toast('正在处理当前项目，请稍等。'); return; }
     const fromDetection=window.DetectionWorkshop?.active||window.TabularWorkshop?.active;
     window.TabularWorkshop?.leave();
     window.DetectionWorkshop?.leave();
-    if (locked) { toast('正在处理当前项目，请稍等。'); return; }
     if (kind === node.dataset.kind && !historyView&&!fromDetection) return;
     kind = node.dataset.kind; reset(); loadProjects().catch(error => toast(error.message));
   }));
@@ -570,7 +663,7 @@
     groups.push({label, samples: []}); invalidate();
     if (dataset) await refreshSamples(); else { renderClasses(); updateSummary(); }
   }));
-  $('createDatasetButton').addEventListener('click', () => action(async () => { const name = $('workshopName').value.trim(); if (!name) throw new Error('请先输入新项目名称。'); reset(); $('workshopName').value = name; await ensureDataset(); toast('新项目已创建。'); }));
+  $('createDatasetButton').addEventListener('click', () => action(async () => { const name = $('workshopName').value.trim(); if (!name) throw new Error('请先输入新项目名称。'); await ensureDataset(true); toast('新项目已创建。'); }));
   $('saveWorkshopName').addEventListener('click', () => action(async () => { await ensureDataset(); await loadProjects(); toast('项目名称已保存。'); }));
   $('workshopName').addEventListener('input', setControls);
   $('workshopHistoryButton').addEventListener('click', showHistory);
@@ -579,7 +672,13 @@
     const id = $('workshopDatasetList').value; if (id) await openProject(id);
   }));
   $('trainWorkshopButton').addEventListener('click', train); $('evaluateWorkshopButton').addEventListener('click', evaluate);
-  $('exportWorkshopButton').addEventListener('click', () => { if (!model) return; const format = $('workshopExportFormat').value || 'bundle'; if (!model.algorithm && format !== 'json') { toast('旧版模型请重新训练一次，再导出 ONNX。'); return; } const link = el('a'); link.href = `/api/workshop/models/${model.id}/export?format=${format}`; link.download = `我的AI模型-${model.id}.${format === 'bundle' ? 'zip' : format}`; document.body.append(link); link.click(); link.remove(); });
+  $('exportWorkshopButton').addEventListener('click', () => action(async () => {
+    if (!model) return;
+    const format = $('workshopExportFormat').value || 'bundle';
+    if (!model.algorithm && format !== 'json') throw new Error('旧版模型请重新训练一次，再导出 ONNX。');
+    await download(`/api/workshop/models/${model.id}/export?format=${format}`,
+      `我的AI模型-${model.id}.${format === 'bundle' ? 'zip' : format}`);
+  }));
   $('deployWorkshopButton').addEventListener('click', () => action(async () => {
     if (!model) return; const result = await request(`/api/workshop/models/${model.id}/deploy`, {method: 'POST'});
     const root = $('workshopShare'); root.hidden = false; root.replaceChildren(el('span', '', '分享体验页面已生成')); const link = el('a', '', '打开我的模型 ↗'); link.href = result.path; link.target = '_blank'; link.rel = 'noopener'; root.append(link);
@@ -604,7 +703,21 @@
     });
   });
   window.Workshop = {
-    async open() { await action(async () => { await loadProjects(); const target = requestedProject; requestedProject = null; if(target)await openProject(target);else if(window.TabularWorkshop?.active)await window.TabularWorkshop.open();else if(window.DetectionWorkshop?.active)await window.DetectionWorkshop.open();else if(dataset&&!historyView)await openProject(dataset.id); }); },
+    request, fetchWorkshop, download,
+    async open() {
+      await action(async () => {
+        await loadProjects();
+        const target = requestedProject;
+        requestedProject = null;
+        if (target) await openProject(target);
+        else if (window.TabularWorkshop?.active) await window.TabularWorkshop.open();
+        else if (window.DetectionWorkshop?.active) await window.DetectionWorkshop.open();
+        else if (dataset && !historyView) {
+          if (datasets.some(item => item.id === dataset.id)) await openProject(dataset.id);
+          else { reset(); toast('原项目已删除，请选择其他项目。'); }
+        }
+      });
+    },
     go(id) { requestedProject = id; navigate('workshop'); }, stopMedia,
     get locked() { return locked; }
   };

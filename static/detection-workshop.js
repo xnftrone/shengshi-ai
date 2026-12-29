@@ -6,7 +6,7 @@
   const button=(text,fn,cls='secondary-button')=>{const n=el('button',cls,text);n.type='button';n.addEventListener('click',fn);return n;};
   const fields=value=>new URLSearchParams(value);
   const pct=v=>v==null?'未记录':`${(v*100).toFixed(1)}%`;
-  async function request(url,options={}){const r=await fetch(url,options),value=await r.json();if(!r.ok)throw new Error(typeof value.detail==='string'?value.detail:'操作未完成。');return value;}
+  const request=window.Workshop.request;
   const sourceId=()=>project?.dataset_id;
   function status(text){const n=$('detTrainingStatus');if(n)n.textContent=text;}
   async function action(task){if(locked||window.DetectionAnnotator.locked){toast('请等待标注保存或训练完成。');return;}locked=true;controls();try{return await task();}catch(error){status(error.message);toast(error.message);}finally{locked=false;controls();}}
@@ -29,10 +29,13 @@
   function mount(){
     const holder=$('detAnnotation');if(!holder)return;holder.replaceChildren();
     window.DetectionAnnotator.mount(holder,{detail:{...detail,dataset:detail.source||{...detail.dataset,id:sourceId()}},onChange:async updated=>{
-      detail={...detail,...updated,source:updated.dataset};project.revision=updated.dataset.revision;model=null;historical=false;status('标注已更新，请重新训练。历史模型和训练数据版本会保留。');$('detResult')?.replaceChildren();renderMetrics();controls();
+      detail={...detail,...updated,source:updated.dataset};project.revision=updated.dataset.revision;model=null;historical=false;
+      root.querySelector('.workshop-source-bar strong').textContent=`数据集：${updated.dataset.name} · v${project.revision}`;
+      points=[];renderCharts();status('标注已更新，请重新训练。历史模型和训练数据版本会保留。');$('detResult')?.replaceChildren();renderMetrics();controls();
     }});
   }
   function render(){
+    previewFile=null;
     root.replaceChildren();const toolbar=el('div','workshop-project-bar'),name=el('input');name.id='detProjectName';name.placeholder='请给目标检测项目起个名字';name.maxLength=40;name.value=project?.name||'';name.setAttribute('aria-label','目标检测项目名称');
     const picker=el('select');picker.id='detProjectSelect';picker.setAttribute('aria-label','打开目标检测项目');picker.addEventListener('change',()=>action(()=>open(picker.value)));
     toolbar.append(name,button(project?'保存名称':'创建项目',()=>action(async()=>{
@@ -56,9 +59,11 @@
     const actions=el('div','det-training-actions'),trainButton=button('训练目标检测模型',train,'primary-button');trainButton.id='detTrain';const text=el('p','');text.id='detTrainingStatus';text.setAttribute('role','status');actions.append(trainButton,text);root.append(actions);
     const metrics=el('div','det-metrics');metrics.id='detMetrics';root.append(metrics);const charts=el('div','det-preview');charts.id='detCharts';root.append(charts);points=model?.curve||[];renderMetrics();renderCharts();
     const preview=el('section','det-preview');preview.append(el('h2','','用新图片测试与导出'),el('p','','预测不会加入训练数据。图片中可能有多个目标，也可能没有达到阈值的目标。'));
-    const file=el('input');file.type='file';file.accept='image/*';file.setAttribute('aria-label','目标检测新测试图片');file.addEventListener('change',()=>{previewFile=file.files?.[0]||null;});const evaluate=button('开始检测',()=>action(async()=>{if(!previewFile)throw new Error('请先上传一张新的测试图片。');if(previewFile.size>8*1024*1024)throw new Error('图片不能超过 8 MB。');const form=new FormData();form.append('sample',previewFile,previewFile.name);const result=await request(`/api/workshop/models/${model.id}/evaluate`,{method:'POST',body:form});const output=$('detResult');output.replaceChildren();const image=el('img');image.src=result.image;image.alt='学生模型的目标检测结果';output.append(image,el('p','',result.objects.length?result.objects.map(o=>`${o.label} ${pct(o.score)}`).join(' · '):'没有检测到超过阈值的目标。'),el('p','',result.score_note));}));evaluate.id='detEvaluate';preview.append(file,evaluate);
+    const file=el('input');file.type='file';file.accept='image/*';file.setAttribute('aria-label','目标检测新测试图片');file.addEventListener('change',()=>{previewFile=file.files?.[0]||null;$('detResult').replaceChildren();});const evaluate=button('开始检测',()=>action(async()=>{if(!previewFile)throw new Error('请先上传一张新的测试图片。');if(previewFile.size>8*1024*1024)throw new Error('图片不能超过 8 MB。');const form=new FormData();form.append('sample',previewFile,previewFile.name);const result=await request(`/api/workshop/models/${model.id}/evaluate`,{method:'POST',body:form});const output=$('detResult');output.replaceChildren();const image=el('img');image.src=result.image;image.alt='学生模型的目标检测结果';output.append(image,el('p','',result.objects.length?result.objects.map(o=>`${o.label} ${pct(o.score)}`).join(' · '):'没有检测到超过阈值的目标。'),el('p','',result.score_note));}));evaluate.id='detEvaluate';preview.append(file,evaluate);
     const result=el('div','det-results');result.id='detResult';preview.append(result);root.append(preview);
-    for(const [format,title] of [['bundle','导出 ONNX 完整包'],['onnx','导出 ONNX'],['pt','导出训练权重 PT']]){const download=button(title,()=>{if(!model)return;const a=el('a');a.href=`/api/workshop/models/${model.id}/export?format=${format}`;a.download='';document.body.append(a);a.click();a.remove();});download.dataset.modelAction='true';download.dataset.unavailable=String(!model);preview.append(download);}
+    for(const [format,title] of [['bundle','导出 ONNX 完整包'],['onnx','导出 ONNX'],['pt','导出训练权重 PT']]){const download=button(title,()=>action(async()=>{
+      if(model)await window.Workshop.download(`/api/workshop/models/${model.id}/export?format=${format}`,`检测模型-${model.id}.${format==='bundle'?'zip':format}`);
+    }));download.dataset.modelAction='true';download.dataset.unavailable=String(!model);preview.append(download);}
     const share=button('生成分享链接',()=>action(async()=>{const value=await request(`/api/workshop/models/${model.id}/deploy`,{method:'POST'}),p=el('p'),a=el('a','',`${window.location.origin}${value.path}`);a.href=value.path;a.target='_blank';a.rel='noopener';p.append(a,el('span','',' · 网站保持运行时在本机使用'));preview.append(p);}));share.dataset.modelAction='true';share.dataset.unavailable=String(!model);preview.append(share);
     root.append(el('p','det-history-note','历史模型、训练数据版本和删除项目，可在左侧“历史训练记录”查看。mAP50：IoU 0.5 下平均精度；mAP50–95：多种 IoU 阈值的平均精度。小验证集结果波动较大，请继续用新图片测试。'));status(historical?'正在预览历史模型。继续训练使用项目最近权重。':detail?.latest_model&&!model?'数据集已有更新，请重新训练；历史模型仍保留。':'准备好图片与完整标注后，即可开始训练。');controls();
   }
@@ -73,19 +78,31 @@
     }
   }
   async function train(){await action(async()=>{
-    window.DetectionAnnotator.dispose();$('detAnnotation').replaceChildren(el('p','ds-warning','正在训练，标注暂时锁定。可在下方查看实时进度。'));model=null;points=[];renderMetrics();renderCharts();
+    window.DetectionAnnotator.dispose();$('detAnnotation').replaceChildren(el('p','ds-warning','正在训练，标注暂时锁定。可在下方查看实时进度。'));points=[];renderCharts();
     try{
       const params={learning_rate:$('detRate').value,epochs:$('detEpochs').value,batch_size:$('detBatch').value,image_size:$('detSize').value,validation_split:$('detSplit').value,continue_training:String($('detResume').checked),stream:'true'};
       if(!Number.isInteger(Number(params.epochs))||params.epochs<1||params.epochs>100)throw new Error('训练轮次应为 1–100 的整数。');
-      const response=await fetch(`/api/workshop/datasets/${project.id}/train`,{method:'POST',body:fields(params)});if(!response.ok){const error=await response.json();throw new Error(error.detail);}
+      const response=await window.Workshop.fetchWorkshop(`/api/workshop/datasets/${project.id}/train`,{method:'POST',body:fields(params)});
+      if(!response.body||!response.headers.get('content-type')?.includes('ndjson'))throw new Error('无法读取训练进度，请检查本机服务。');
       const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='',completed=null;
       const handle=line=>{if(!line.trim())return;const event=JSON.parse(line);if(event.type==='error')throw new Error(event.message);if(['detection_prepare','detection_export'].includes(event.type))status(event.message);if(event.type==='detection_epoch'){points.push(event.point);renderCharts();status(`第 ${event.point.epoch}/${event.epochs} 轮 · 损失 ${event.point.loss.toFixed(3)} · 验证 mAP50 ${pct(event.point.map50)}`);}if(event.type==='complete')completed=event.model;};
-      try{while(true){const {done,value}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});let index;while((index=buffer.indexOf('\n'))>=0){handle(buffer.slice(0,index));buffer=buffer.slice(index+1);}}buffer+=decoder.decode();if(buffer.trim())handle(buffer);}finally{reader.releaseLock();}
+      try{while(true){const {done,value}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});let index;while((index=buffer.indexOf('\n'))>=0){handle(buffer.slice(0,index));buffer=buffer.slice(index+1);}}buffer+=decoder.decode();if(buffer.trim())handle(buffer);}catch(error){
+        if(error instanceof SyntaxError||error instanceof TypeError)throw new Error('训练连接中断，请稍后在历史训练记录查看结果。');
+        throw error;
+      }finally{reader.releaseLock();}
       if(!completed)throw new Error('训练连接中断，请稍后在历史训练记录查看结果。');
-      detail=await request(`/api/workshop/datasets/${project.id}`);project=detail.dataset;model=completed;historical=false;render();mount();await loadChoices();status('训练完成，已保存最佳检测模型和训练数据版本。');
+      detail=await request(`/api/workshop/datasets/${project.id}`);project=detail.dataset;model=completed;historical=false;render();await loadChoices();status('训练完成，已保存最佳检测模型和训练数据版本。');
+    }catch(error){
+      points=model?.curve||[];
+      renderCharts();
+      throw error;
     }finally{if(!window.DetectionAnnotator.locked&&project)mount();}
   });}
+  function forget(id){
+    if(project?.id!==id)return;
+    project=detail=model=previewFile=null;points=[];historical=false;
+  }
   function leave(){if(locked)return;active=false;root.hidden=true;window.DetectionAnnotator.dispose();$('workshopEditor').hidden=false;}
   $('detectionWorkshopNav').addEventListener('click',()=>{if(window.Workshop.locked||window.DatasetLibrary.locked||window.DetectionAnnotator.locked||window.TabularWorkshop?.locked||locked){toast('请等待当前操作完成。');return;}action(()=>open());});
-  window.DetectionWorkshop={open,leave,get active(){return active;},get locked(){return locked;}};
+  window.DetectionWorkshop={open,leave,forget,get active(){return active;},get locked(){return locked;}};
 })();

@@ -1,0 +1,38 @@
+name: Dataset and workshop regression
+
+on:
+  push:
+    paths: ['app/**', 'static/**', 'tests/*flow.*', 'tests/workshop_*', 'tests/requirements.txt', '.github/workflows/workshop.yml']
+  pull_request:
+    paths: ['app/**', 'static/**', 'tests/*flow.*', 'tests/workshop_*', 'tests/requirements.txt', '.github/workflows/workshop.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  workshop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: tests/requirements.txt
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: python -m pip install --only-binary=":all:" -r tests/requirements.txt
+      - run: npm install --prefix .local --ignore-scripts --no-audit --no-fund playwright@1.66.1
+      - name: Check training, validation splits, streaming and exports
+        run: python -X utf8 -B -m unittest discover -s tests -p "test_*flow.py" -v
+      - name: Exercise Chrome against a temporary FastAPI instance
+        run: python -X utf8 -B tests/workshop_browser.py

@@ -77,7 +77,7 @@ def save_annotation(dataset_id, sample_id, boxes, status, expected_revision):
     previous = annotation(dataset_id, sample_id)
     if type(expected_revision) is not int or expected_revision != previous['annotation_revision']:
         raise ValueError('这张图片的标注已在其他页面修改，请重新打开后再编辑。')
-    if status not in {'unlabeled', 'labeled', 'empty'} or not isinstance(boxes, list) or len(boxes) > 100:
+    if status not in ('unlabeled', 'labeled', 'empty') or not isinstance(boxes, list) or len(boxes) > 100:
         raise ValueError('标注状态无效，每张图最多标注 100 个框。')
     ids = {item['id'] for item in meta.get('detection_classes', [])}
     cleaned = []
@@ -111,16 +111,22 @@ def update_class(dataset_id, label, previous='', remove=False):
     classes = meta.setdefault('detection_classes', [])
     existing = next((row for row in classes if row['label'] == (previous or label)),None)
     if remove:
-        if existing and any(box['class_id'] == existing['id'] for row in detail(dataset_id)['images'] for box in row['boxes']):
+        if not existing:
+            return detail(dataset_id)
+        if any(box['class_id'] == existing['id'] for row in detail(dataset_id)['images'] for box in row['boxes']):
             raise ValueError('这个类别还有标注框，请先修改或删除对应的框。')
         classes[:] = [row for row in classes if row is not existing]
     elif previous:
         if not existing:
             raise ValueError('原类别不存在，请刷新页面。')
+        if existing['label'] == label:
+            return detail(dataset_id)
         if any(row['label'] == label and row is not existing for row in classes):
             raise ValueError('类别名称已存在。')
         existing['label'] = label
-    elif not existing:
+    elif existing:
+        return detail(dataset_id)
+    else:
         if len(classes) >= 30:
             raise ValueError('课堂项目最多创建 30 个类别。')
         index = meta.get('next_class_id',0)

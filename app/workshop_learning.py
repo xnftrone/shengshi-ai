@@ -48,7 +48,10 @@ def image_session(backbone='mobilenet'):
     options = ort.SessionOptions()
     options.intra_op_num_threads = 4
     options.inter_op_num_threads = 1
-    return ort.InferenceSession(str(path), options, providers=['CPUExecutionProvider'])
+    try:
+        return ort.InferenceSession(str(path), options, providers=['CPUExecutionProvider'])
+    except Exception as exc:
+        raise ValueError('无法加载图像特征模型，请检查 checkpoints 中的模型文件。') from exc
 
 
 def image_input(source):
@@ -119,6 +122,29 @@ def predict(model, vector):
     return model['labels'][index], float(probabilities[index]), probabilities
 
 
+def _cached_feature(path, extract):
+    """A partial cache from an interrupted run must not block the next training."""
+    if path is None:
+        return extract()
+    if path.is_file():
+        try:
+            vector = np.load(path, allow_pickle=False)
+            if vector.ndim == 1 and vector.size and np.isfinite(vector).all():
+                return vector
+        except (EOFError, OSError, ValueError):
+            pass
+    vector = extract()
+    path.parent.mkdir(exist_ok=True)
+    temporary = path.with_suffix('.tmp')
+    try:
+        with temporary.open('wb') as stream:
+            np.save(stream, vector, allow_pickle=False)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return vector
+
+
 def learn(kind, rows, labels, settings, prior=None, continue_training=False, cache_root=None, progress=None):
     """Split before fitting text features; held-out rows never update the head."""
     rng = np.random.default_rng(42)
@@ -138,7 +164,8 @@ def learn(kind, rows, labels, settings, prior=None, continue_training=False, cac
             for i in indices:
                 partition = prior_split.get(rows[i]['sample_id'])
                 if partition is None:
-                    partition = 'validation' if settings['validation_split'] and int(hashlib.sha256(rows[i]['sample_id'].encode()).hexdigest()[:8], 16) / 0xffffffff < settings['validation_split'] else 'train'
+                    fraction = int(hashlib.sha256(rows[i]['sample_id'].encode()).hexdigest()[:8], 16) / 0xffffffff
+                    partition = 'validation' if count and fraction < settings['validation_split'] else 'train'
                 (validation_indices if partition == 'validation' else train_indices).append(i)
             if not any(y[i] == index for i in train_indices):
                 raise ValueError('此类别只剩验证样本，请关闭“继续训练”重新划分。')
@@ -162,22 +189,12 @@ def learn(kind, rows, labels, settings, prior=None, continue_training=False, cac
             # Cache by file contents, never by name: editing/replacing a sample invalidates it.
             digest = hashlib.sha256(row['path'].read_bytes()).hexdigest()
             cache = cache_root / (backbone + '-' + digest + '.npy') if cache_root else None
-            if cache and cache.is_file():
-                vector = np.load(cache, allow_pickle=False)
-            else:
-                vector = image_feature(row['path'], backbone)
-                if cache:
-                    cache.parent.mkdir(exist_ok=True); np.save(cache, vector, allow_pickle=False)
+            vector = _cached_feature(cache, lambda: image_feature(row['path'], backbone))
         elif kind == 'sentiment':
             if use_bge:
                 digest = hashlib.sha256(row['text'].encode('utf-8')).hexdigest()
                 cache = cache_root / ('bge-small-zh-v1.5-cls512-' + digest + '.npy') if cache_root else None
-                if cache and cache.is_file():
-                    vector = np.load(cache, allow_pickle=False)
-                else:
-                    vector = bge_feature(row['text'])
-                    if cache:
-                        cache.parent.mkdir(exist_ok=True); np.save(cache, vector, allow_pickle=False)
+                vector = _cached_feature(cache, lambda: bge_feature(row['text']))
             else:
                 vector = text_feature(row['text'], processor)
         else:

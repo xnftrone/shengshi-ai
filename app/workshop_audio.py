@@ -12,7 +12,10 @@ def audio_feature(content):
             frames = source.getnframes()
             if width != 2 or channels not in (1, 2) or not 8000 <= rate <= 48000 or not .15 <= frames / rate <= 6:
                 raise ValueError()
-            samples = np.frombuffer(source.readframes(frames), dtype='<i2').astype(np.float32) / 32768
+            data = source.readframes(frames)
+            if len(data) != frames * channels * width:
+                raise ValueError()
+            samples = np.frombuffer(data, dtype='<i2').astype(np.float32) / 32768
         samples = samples.reshape(-1, channels).mean(axis=1)
     except (wave.Error, EOFError, ValueError) as exc:
         raise ValueError('请使用 0.2–5 秒的有效录音；上传音频会由浏览器转换为 WAV。') from exc

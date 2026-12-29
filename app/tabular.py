@@ -332,7 +332,8 @@ def preprocessing(table, rows, train, features, overrides, scale):
     if not isinstance(overrides, dict) or any(v not in {'number', 'category'} for v in overrides.values()):
         raise ValueError('列类型无效。')
     learned = []
-    fields = {f['name']: f for f in describe(table)}
+    training = {'columns': table['columns'], 'rows': [rows[i] for i in train]}
+    fields = {f['name']: f for f in describe(training)}
     for key in features:
         index = table['columns'].index(key)
         typ = overrides.get(key, fields[key]['type'])
@@ -417,8 +418,8 @@ def train(project_id, config):
         raise ValueError('参数范围：深度 1–12，叶子样本 1–30，树数量 5–80，C 为 0.01–100。') from None
     learned = preprocessing(table, rows, indices['train'], config['features'], config.get('types', {}), algo == 'linear')
     records = [dict(zip(table['columns'], row)) for row in rows]
-    x, _ = transform(records, learned)
     ix = indices['train']
+    x, _ = transform([records[i] for i in ix], learned)
     constructors = {'tree': DecisionTreeClassifier if labels else DecisionTreeRegressor, 'forest': RandomForestClassifier if labels else RandomForestRegressor}
     if algo == 'linear':
         estimator = LogisticRegression(C=c, max_iter=1500, random_state=42) if labels else LinearRegression()
@@ -427,7 +428,7 @@ def train(project_id, config):
         if algo == 'forest':
             options.update(n_estimators=trees, n_jobs=2)
         estimator = constructors[algo](**options)
-    estimator.fit(x[ix], y[ix])
+    estimator.fit(x, y[ix])
     onnx = export_estimator(estimator, x[:1], len(labels))
     # Metrics and plots use the exact exported runtime used by future predictions.
     import onnxruntime as ort
@@ -435,7 +436,7 @@ def train(project_id, config):
     options.intra_op_num_threads = 2
     options.inter_op_num_threads = 1
     exported = ort.InferenceSession(onnx.SerializeToString(), sess_options=options, providers=['CPUExecutionProvider'])
-    train_prediction = np.asarray(exported.run(None, {'X': x[ix]})[0]).reshape(-1)
+    train_prediction = np.asarray(exported.run(None, {'X': x})[0]).reshape(-1)
     model_id = uuid.uuid4().hex[:12]
     model = {'id': model_id, 'kind': 'tabular', 'project_id': project_id, 'dataset_id': d['id'], 'revision': revision,
              'dataset_name': d['name'], 'created_at': now(), 'task': task, 'algorithm': algo, 'target': config['target'],
@@ -509,13 +510,24 @@ def export_estimator(estimator, sample, class_count):
     return result
 
 
+def _model_path(model_id):
+    file = path('models', model_id) / 'model.onnx'
+    if not file.is_file():
+        raise ValueError('表格模型文件缺失，请重新训练或选择其他训练记录。')
+    return file
+
+
 def infer(model, records):
     import onnxruntime as ort
     x, warnings = transform(records, model['preprocessor'])
     options = ort.SessionOptions()
     options.intra_op_num_threads = 2
     options.inter_op_num_threads = 1
-    session = ort.InferenceSession(str(path('models', model['id']) / 'model.onnx'), sess_options=options, providers=['CPUExecutionProvider'])
+    file = _model_path(model['id'])
+    try:
+        session = ort.InferenceSession(str(file), sess_options=options, providers=['CPUExecutionProvider'])
+    except Exception as exc:
+        raise ValueError('无法加载表格模型文件，请重新训练或选择其他训练记录。') from exc
     out = session.run(None, {'X': x})
     if not np.isfinite(np.asarray(out[0])).all():
         raise ValueError('预测结果超出数值范围，请检查输入单位或异常数据。')
@@ -580,7 +592,7 @@ def export(model_id):
     m = read('models', model_id)
     output = io.BytesIO()
     with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as z:
-        z.writestr('model.onnx', (path('models', model_id) / 'model.onnx').read_bytes())
+        z.writestr('model.onnx', _model_path(model_id).read_bytes())
         z.writestr('preprocessing.json', json.dumps({'features': m['preprocessor'], 'labels': m['labels'], 'target': m['target'], 'task': m['task']}, ensure_ascii=False, indent=2))
         info = public_model(m)
         for key in ('training_metrics','validation_metrics','test_metrics'):

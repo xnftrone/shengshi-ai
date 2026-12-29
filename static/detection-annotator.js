@@ -17,7 +17,7 @@
     async function change(task){if(saving||pending){toast('请等待当前标注保存后再修改素材或类别。');renderInspector();return;}saving=true;disabled();try{await task();}catch(e){message(e.message);toast(e.message);renderInspector();}finally{saving=false;disabled();}}
     async function refresh(){const previous=selected;current=await request(`/api/datasets/${current.dataset.id}`);selected=current.images.some(row=>row.id===previous)?previous:current.images[0]?.id;if(!current.classes.some(c=>c.id===classId))classId=current.classes[0]?.id;undo=[];selectedBox=-1;render();await onChange(current);}
     async function save(){
-      clearTimeout(timer);timer=null;if(saving||disposed)return;
+      clearTimeout(timer);timer=null;if(saving||disposed||drag)return;
       const row=image();if(!row||!pending)return;
       saving=true;disabled();message('正在保存标注…');
       try{
@@ -57,20 +57,36 @@
       const surface=svg('svg',{viewBox:`0 0 ${row.width} ${row.height}`,role:'img','aria-label':`标注图片：${row.name}`,'data-mode':mode});surface.append(svg('image',{href:row.url,width:row.width,height:row.height}));boxLayer=svg('g',{});surface.append(boxLayer);board.append(surface);renderBoxes();
       if(readOnly)return;
       surface.addEventListener('pointerdown',event=>{
-        if(saving||error||event.button>0)return;event.preventDefault();const start=point(event,surface),target=event.target, index=target.dataset.index==null?-1:Number(target.dataset.index),corner=target.dataset.corner;
-        if(mode==='select'&&index>=0){remember();selectedBox=index;drag={start,index,box:{...row.boxes[index]},corner};}
+        if(saving||error||drag||event.button>0)return;event.preventDefault();const start=point(event,surface),target=event.target, index=target.dataset.index==null?-1:Number(target.dataset.index),corner=target.dataset.corner;
+        if(mode==='select'&&index>=0){remember();selectedBox=index;classId=row.boxes[index].class_id;drag={start,index,box:{...row.boxes[index]},corner};}
         else if(mode==='draw'){
           if(!classes().length){toast('请先添加类别。');return;}remember();selectedBox=row.boxes.length;row.boxes.push({class_id:classId??classes()[0].id,x:start.x,y:start.y,width:0,height:0});drag={start,index:selectedBox,newBox:true};
         }else{selectedBox=-1;renderBoxes();renderInspector();return;}
+        clearTimeout(timer); // Never autosave a half-drawn box.
+        drag.pointerId=event.pointerId;
         surface.setPointerCapture?.(event.pointerId);renderBoxes();renderInspector();
       });
       surface.addEventListener('pointermove',event=>{
-        if(!drag)return;const p=point(event,surface),b=row.boxes[drag.index],start=drag.start;
+        if(!drag||event.pointerId!==drag.pointerId)return;const p=point(event,surface),b=row.boxes[drag.index],start=drag.start;
         if(drag.newBox){b.x=Math.min(p.x,start.x);b.y=Math.min(p.y,start.y);b.width=Math.abs(p.x-start.x);b.height=Math.abs(p.y-start.y);}
         else if(drag.corner){const original=drag.box,opposite={x:drag.corner.includes('w')?original.x+original.width:original.x,y:drag.corner.includes('n')?original.y+original.height:original.y};b.x=Math.min(p.x,opposite.x);b.y=Math.min(p.y,opposite.y);b.width=Math.abs(p.x-opposite.x);b.height=Math.abs(p.y-opposite.y);}
         else{b.x=Math.max(0,Math.min(1-b.width,drag.box.x+p.x-start.x));b.y=Math.max(0,Math.min(1-b.height,drag.box.y+p.y-start.y));}renderBoxes();
       });
-      const end=()=>{if(!drag)return;const b=row.boxes[drag.index];if(b.width*row.width<3||b.height*row.height<3){row.boxes.splice(drag.index,1);selectedBox=-1;}drag=null;row.status='unlabeled';changed();};
+      const end=event=>{
+        if(!drag||event.pointerId!==drag.pointerId)return;
+        const {index,box,newBox}=drag,b=row.boxes[index];
+        drag=null;
+        const unchanged=box&&['x','y','width','height'].every(key=>Math.abs(b[key]-box[key])<1e-9);
+        if(event.type==='pointercancel'||unchanged||b.width*row.width<3||b.height*row.height<3){
+          // A click selects a confirmed box. It must not invalidate its review.
+          Object.assign(row,JSON.parse(undo.pop()));
+          if(newBox)selectedBox=-1;
+          renderBoxes();renderInspector();
+          if(pending)timer=setTimeout(save,450);
+          return;
+        }
+        row.status='unlabeled';changed();
+      };
       surface.addEventListener('pointerup',end);surface.addEventListener('pointercancel',end);
     }
     function renderBoxes(){
@@ -103,7 +119,7 @@
         const remove=button('删除图片',async()=>{if(saving||pending)return;if(!await window.DatasetLibrary.confirm(`删除“${row.name}”和当前标注？训练时快照会保留。`,'删除图片'))return;await change(async()=>{await request(`/api/datasets/${current.dataset.id}/samples/${row.id}`,{method:'DELETE'});await refresh();});},'secondary-button ds-danger');inspector.append(done,empty,remove);controls.push(done,empty,remove);
       }disabled();
     }
-    const key=event=>{if(disposed||readOnly||saving||root.closest('[hidden]')||/INPUT|TEXTAREA|SELECT/.test(event.target.tagName))return;if(event.key==='Delete'&&selectedBox>=0){event.preventDefault();remember();image().boxes.splice(selectedBox,1);selectedBox=-1;image().status='unlabeled';changed();}if((event.ctrlKey||event.metaKey)&&event.key==='z'&&undo.length){event.preventDefault();Object.assign(image(),JSON.parse(undo.pop()));selectedBox=-1;changed();}};
+    const key=event=>{if(disposed||readOnly||saving||drag||root.closest('[hidden]')||/INPUT|TEXTAREA|SELECT/.test(event.target.tagName))return;if(event.key==='Delete'&&selectedBox>=0){event.preventDefault();remember();image().boxes.splice(selectedBox,1);selectedBox=-1;image().status='unlabeled';changed();}if((event.ctrlKey||event.metaKey)&&event.key==='z'&&undo.length){event.preventDefault();Object.assign(image(),JSON.parse(undo.pop()));selectedBox=-1;changed();}};
     const beforeUnload=event=>{if(pending||saving){event.preventDefault();event.returnValue='';}};
     document.addEventListener('keydown',key);window.addEventListener('beforeunload',beforeUnload);render();
     const api={get locked(){return pending||saving||Boolean(drag);},destroy(){disposed=true;clearTimeout(timer);document.removeEventListener('keydown',key);window.removeEventListener('beforeunload',beforeUnload);root.remove();if(active===api)active=null;}};

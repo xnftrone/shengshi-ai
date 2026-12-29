@@ -395,20 +395,25 @@ async def workshop_train(dataset_id: str, learning_rate: float = Form(.01), epoc
             loop.call_soon_threadsafe(queue.put_nowait, event)
 
         async def worker():
-            async with inference_lock:
-                try:
-                    result = await run_in_threadpool(train_dataset, dataset_id, settings, continue_training, report)
-                    queue.put_nowait({'type': 'complete', 'model': result})
-                except ValueError as exc:
-                    queue.put_nowait({'type': 'error', 'message': str(exc)})
-                except Exception:
-                    logging.exception('Workshop training failed')
-                    queue.put_nowait({'type': 'error', 'message': '训练未完成，请检查样本或查看启动窗口。'})
+            try:
+                result = await run_in_threadpool(train_dataset, dataset_id, settings, continue_training, report)
+                queue.put_nowait({'type': 'complete', 'model': result})
+            except ValueError as exc:
+                queue.put_nowait({'type': 'error', 'message': str(exc)})
+            except Exception:
+                logging.exception('Workshop training failed')
+                queue.put_nowait({'type': 'error', 'message': '训练未完成，请检查样本或查看启动窗口。'})
+            finally:
+                inference_lock.release()
+
+        # Reserve the slot before returning the HTTP headers. Otherwise two
+        # simultaneous streams can both pass the busy check and queue training.
+        await inference_lock.acquire()
+        task = asyncio.create_task(worker())
+        training_tasks.add(task)
+        task.add_done_callback(training_tasks.discard)
 
         async def events():
-            task = asyncio.create_task(worker())
-            training_tasks.add(task)
-            task.add_done_callback(training_tasks.discard)
             while True:
                 try:
                     event = await asyncio.wait_for(queue.get(), timeout=10)
@@ -538,9 +543,13 @@ async def workshop_share_evaluate(token: str, text: str = Form(''), sample: Uplo
 
 @app.get('/share/{token}')
 def workshop_share_page(token: str):
-    try: shared_model(token)
-    except ValueError as exc: raise HTTPException(404, str(exc))
-    return FileResponse(ROOT / 'static' / 'workshop-share.html')
+    # The page renders the API's explanation for an expired share link.
+    try:
+        shared_model(token)
+        status = 200
+    except ValueError:
+        status = 404
+    return FileResponse(ROOT / 'static' / 'workshop-share.html', status_code=status)
 
 @app.post('/api/infer')
 async def infer(task: str = Form(...), threshold: float = Form(.35), image: UploadFile = File(...)):

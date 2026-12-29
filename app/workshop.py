@@ -208,24 +208,31 @@ def add_sample(dataset_id, label, text='', filename='', content=b'', canonical=F
         raise ValueError('样本内容不能为空。')
     sample_id = uuid.uuid4().hex[:10]
     sample_dir = _dataset_path(dataset_id, resolve=not canonical) / 'samples' / label
-    sample_dir.mkdir(parents=True, exist_ok=True)
+    # Reject bad input before creating a class. A failed request must not
+    # change the dataset without advancing its revision.
     if meta['kind'] == 'image':
         if not content:
             raise ValueError('图片分类器需要上传图片。')
         try:
-            with Image.open(__import__('io').BytesIO(content)) as image:
+            with Image.open(io.BytesIO(content)) as image:
                 image = image.convert('RGB')
                 image.thumbnail((1024, 1024))
-                image.save(sample_dir / f'{sample_id}.jpg', quality=90)
+                encoded = io.BytesIO()
+                image.save(encoded, format='JPEG', quality=90)
+                content = encoded.getvalue()
         except Exception as exc:
             raise ValueError('图片无法读取，请换一张 JPG、PNG 或 WebP 图片。') from exc
+        suffix = '.jpg'
     elif meta['kind'] == 'voice':
         audio_feature(content)
-        (sample_dir / f'{sample_id}.wav').write_bytes(content)
+        suffix = '.wav'
     else:
         if not text.strip() or len(text) > 20000:
             raise ValueError('每条文本应为 1–20000 个字符。')
-        (sample_dir / f'{sample_id}.txt').write_text(text.strip(), encoding='utf-8')
+        content = text.strip().encode('utf-8')
+        suffix = '.txt'
+    sample_dir.mkdir(parents=True, exist_ok=True)
+    (sample_dir / f'{sample_id}{suffix}').write_bytes(content)
     _touch(dataset_id, canonical)
     return {'dataset_id': dataset_id, 'label': label, 'sample_id': sample_id}
 
@@ -288,24 +295,27 @@ def update_class(dataset_id, label, previous='', remove=False, canonical=False):
         raise ValueError('请输入类别名称。')
     target = root / label
     if remove:
-        if target.is_dir():
-            if any(target.iterdir()):
-                raise ValueError('请先删除该类别中的样本。')
-            target.rmdir()
+        if not target.is_dir():
+            return dataset_samples(dataset_id, canonical)
+        if any(target.iterdir()):
+            raise ValueError('请先删除该类别中的样本。')
+        target.rmdir()
     elif previous:
         previous = _safe(previous, '')
         if not previous or previous in {'.', '..'}:
             raise ValueError('原类别名称无效。')
         old = root / previous
-        if old != target:
-            if target.exists():
-                raise ValueError('这个类别名称已经存在。')
-            if old.is_dir():
-                old.rename(target)
-            else:
-                target.mkdir()
+        if not old.is_dir():
+            raise ValueError('原类别不存在，请刷新页面。')
+        if old == target:
+            return dataset_samples(dataset_id, canonical)
+        if target.exists():
+            raise ValueError('这个类别名称已经存在。')
+        old.rename(target)
     else:
-        target.mkdir(exist_ok=True)
+        if target.is_dir():
+            return dataset_samples(dataset_id, canonical)
+        target.mkdir()
     _touch(dataset_id, canonical)
     return dataset_samples(dataset_id, canonical)
 
@@ -427,6 +437,8 @@ def evaluate(model_id, text='', content=b'', filename=''):
     if model.get('algorithm', '').endswith('-v2'):
         try:
             vector = learning.feature(model, text, content)
+        except ValueError:
+            raise
         except Exception as exc:
             if model['kind'] == 'image':
                 raise ValueError('请上传有效的测试图片。') from exc

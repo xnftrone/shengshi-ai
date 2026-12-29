@@ -8,8 +8,13 @@
   const btn = (text, handler, cls = 'secondary-button') => { const n = node('button', cls, text); n.type = 'button'; n.addEventListener('click', handler); return n; };
   const fields = values => new URLSearchParams(values);
   async function request(url, options = {}) {
-    const response = await fetch(url, options), result = await response.json();
-    if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : '操作未完成，请重试。');
+    let response;
+    try { response = await fetch(url, options); }
+    catch { throw new Error('无法连接数据集服务，请检查本机服务，刷新核对后再重试。'); }
+    let result;
+    try { result = await response.json(); }
+    catch { throw new Error('无法读取数据集，请确认已启动本机服务，静态预览不提供数据集管理。'); }
+    if (!response.ok) throw new Error(typeof result?.detail === 'string' ? result.detail : '操作未完成，请重试。');
     return result;
   }
   function status(text = '', error = false) { $('datasetStatus').textContent = text; $('datasetStatus').classList.toggle('ds-error', error); }
@@ -48,7 +53,12 @@
     });
   }
   async function confirmAction(description, title = '确认操作') { return Boolean(await dialog({title, description, confirm:'确认', danger:true})); }
-  async function loadList() { items = await request('/api/datasets'); renderList(); }
+  async function loadList() {
+    const result = await request('/api/datasets');
+    if (!Array.isArray(result)) throw new Error('数据集列表格式有误，请刷新后重试。');
+    items = result;
+    renderList();
+  }
   function renderList() {
     $('datasetTotal').textContent = String(items.length);
     $('datasetSampleTotal').textContent = String(items.reduce((n, item) => n + item.sample_count, 0));
@@ -57,7 +67,7 @@
     const search = $('datasetSearch').value.trim().toLocaleLowerCase();
     const shown = items.filter(item => (filter === 'all' || item.kind === filter) && item.name.toLocaleLowerCase().includes(search));
     if (!shown.length) {
-      const empty = node('div', 'ds-empty'); empty.append(node('strong', '', items.length ? '没有找到符合条件的数据集' : '从你的第一份素材开始'), node('p', '', '可以创建图片、文本或声音数据集。工作坊里已有项目的素材也会自动出现在这里。')); root.append(empty);
+      const empty = node('div', 'ds-empty'); empty.append(node('strong', '', items.length ? '没有找到符合条件的数据集' : '从你的第一份素材开始'), node('p', '', '可以创建图片、文本、声音、目标检测或表格数据集。工作坊里已有项目的素材也会自动出现在这里。')); root.append(empty);
     }
     shown.forEach(item => {
       const card = node('article', 'ds-card'), head = node('div', 'ds-card-top'), iconBox = node('span', 'ds-type-icon');
@@ -74,17 +84,27 @@
     const ticket = ++epoch;
     const result = await request(`/api/datasets/${id}${revision == null ? '' : `/versions/${revision}`}`);
     if (ticket !== epoch) return;
-    current = result; $('datasetLibraryHome').hidden = true; $('datasetLibraryDetail').hidden = false; status(); renderDetail();
+    // Saving one class must not discard unfinished sentences in the others.
+    const drafts = new Map();
+    if (current?.dataset.id === id && !current.read_only && !result.read_only) {
+      $('datasetLibraryDetail').querySelectorAll('textarea.ds-input').forEach(n => drafts.set(n.dataset.label, n.value));
+    }
+    current = result; $('datasetLibraryHome').hidden = true; $('datasetLibraryDetail').hidden = false; status(); renderDetail(drafts);
   }
   async function refreshDetail(message) {
     const id = current.dataset.id; await openDetail(id); await loadList(); if (message) status(message);
   }
-  function renderDetail() {
+  function detailSummary({dataset: data, classes, table, images, read_only: readOnly}) {
+    const count = table?.total ?? images?.length ?? classes.reduce((n, g) => n + g.samples.length, 0);
+    return `${names[data.kind]} · 版本 v${data.revision || 0} · ${count} ${data.kind === 'tabular' ? '行' : '个样本'}${readOnly ? ' · 只读快照' : ''}`;
+  }
+  function renderDetail(drafts) {
     window.DetectionAnnotator?.dispose();
-    const root = $('datasetLibraryDetail'); root.replaceChildren();
+    const root = $('datasetLibraryDetail'); root.replaceChildren(); root.classList.remove('tb-workshop');
     const {dataset: data, classes, read_only: readOnly} = current;
     const head = node('div', 'ds-detail-head'), title = node('div');
-    title.append(btn('← 返回数据集', () => action(showHome), 'workshop-link-button'), node('h2', '', data.name), node('p', '', `${names[data.kind]} · 版本 v${data.revision || 0} · ${current.table?.total??current.images?.length??classes.reduce((n,g) => n + g.samples.length,0)} ${data.kind==='tabular'?'行':'个样本'}${readOnly ? ' · 只读快照' : ''}`));
+    const summary = node('p', '', detailSummary(current));
+    title.append(btn('← 返回数据集', () => action(showHome), 'workshop-link-button'), node('h2', '', data.name), summary);
     head.append(title, btn(readOnly ? '打开当前数据集' : '用于训练', () => readOnly ? action(() => openDetail(data.id)) : useDataset(data), 'primary-button')); root.append(head);
     root.append(node('div', 'ds-warning', readOnly ? '这是训练时保存的样本和类别，后续修改不会改变此版本。' : '这里和训练工作坊共用同一份素材。修改类别或样本会更新数据版本，关联项目需要重新训练；已训练模型、分享链接和训练时的样本快照会保留。'));
     if(!readOnly && current.course_notes){
@@ -107,7 +127,11 @@
       }
       controls();return;
     }
-    if(data.kind==='detection')window.DetectionAnnotator.mount(root,{detail:current,readOnly,onChange:async value=>{current={...current,...value};await loadList();}});
+    if (data.kind === 'detection') window.DetectionAnnotator.mount(root, {detail: current, readOnly, onChange: async value => {
+      current = {...current, ...value};
+      summary.textContent = detailSummary(current);
+      try { await loadList(); status(); } catch (error) { status(error.message, true); }
+    }});
     const grid = node('div', 'ds-class-grid');
     if(data.kind!=='detection'){
     classes.forEach(group => {
@@ -116,7 +140,15 @@
       else {
         const input = node('input'); input.value = group.label; input.maxLength = 40; input.setAttribute('aria-label', `类别名称：${group.label}`);
         input.addEventListener('change', () => action(async () => {
-          try { await request(`/api/datasets/${data.id}/classes`, {method:'POST', body:fields({previous:group.label, label:input.value.trim()})}); await refreshDetail('类别名称已保存。'); }
+          try {
+            const updated = await request(`/api/datasets/${data.id}/classes`, {method:'POST', body:fields({previous:group.label, label:input.value.trim()})});
+            const draft = card.querySelector('textarea.ds-input');
+            if (draft) {
+              const renamed = updated.classes.find(c => !classes.some(old => old.label === c.label));
+              draft.dataset.label = renamed?.label ?? group.label;
+            }
+            await refreshDetail('类别名称已保存。');
+          }
           finally { if (input.isConnected) input.value = group.label; }
         })); header.append(input);
       }
@@ -134,7 +166,7 @@
         if (!readOnly) { const remove = btn('×', () => action(async () => { await request(`/api/datasets/${data.id}/samples/${sample.id}`, {method:'DELETE'}); await refreshDetail('样本已移除，训练时的快照仍保留。'); }), ''); remove.setAttribute('aria-label', `移除${group.label}样本`); row.append(remove); }
         samples.append(row);
       }); card.append(samples);
-      if (!readOnly) addInputs(card, group, data);
+      if (!readOnly) addInputs(card, group, data, drafts.get(group.label));
       grid.append(card);
     });
     root.append(grid);
@@ -152,32 +184,48 @@
     }
     controls();
   }
-  function addInputs(card, group, data) {
+  function addInputs(card, group, data, draft = '') {
     const actions = node('div', 'ds-class-actions');
     if (data.kind === 'sentiment') {
       const text = node('textarea', 'ds-input'); text.rows = 3; text.placeholder = '输入训练句子，每行一条'; text.setAttribute('aria-label', `${group.label} 的文本样本`); card.append(text);
-      actions.append(btn('添加文本', () => action(async () => { const lines = text.value.split(/\r?\n/).map(t => t.trim()).filter(Boolean); if (!lines.length) throw new Error('请先输入文本，每行一条。'); await uploadTexts(data,group,lines); })));
+      text.dataset.label = group.label; text.value = draft;
+      actions.append(btn('添加文本', () => action(async () => { const lines = text.value.split(/\r?\n/).map(t => t.trim()).filter(Boolean); if (!lines.length) throw new Error('请先输入文本，每行一条。'); await uploadTexts(data, group, lines, text); })));
       const file = node('input'); file.type = 'file'; file.accept = '.txt,text/plain'; file.hidden = true;
-      file.addEventListener('change', () => action(async () => { const chosen = file.files?.[0]; if (!chosen) return; if (chosen.size > 8 * 1024 * 1024) throw new Error('文件不能超过 8 MB。'); await uploadTexts(data,group,(await chosen.text()).split(/\r?\n/).map(t=>t.trim()).filter(Boolean)); }));
+      file.addEventListener('change', () => action(async () => { const chosen = file.files?.[0]; if (!chosen) return; if (chosen.size > 8 * 1024 * 1024) throw new Error('文件不能超过 8 MB。'); await uploadTexts(data, group, (await chosen.text()).split(/\r?\n/).map(t=>t.trim()).filter(Boolean), text, true); }));
       card.append(file); actions.append(btn('导入 TXT', () => file.click()));
     } else {
       const file = node('input'); file.type = 'file'; file.multiple = true; file.accept = data.kind === 'image' ? 'image/*' : 'audio/*'; file.hidden = true; card.append(file);
       file.addEventListener('change', () => action(async () => {
         const files = [...(file.files || [])]; if (!files.length) return;
         let done = 0;
-        try { for (const chosen of files) { if (chosen.size > 8 * 1024 * 1024) throw new Error(`“${chosen.name}”超过 8 MB。`); const content = data.kind === 'voice' ? await window.WorkshopAudio.convert(chosen) : chosen; await uploadFile(data, group, content); status(`正在保存 ${++done}/${files.length} 个样本…`); } }
-        finally { await refreshDetail(`已保存 ${done} 个样本。`); }
+        try {
+          for (const chosen of files) {
+            if (chosen.size > 8 * 1024 * 1024) throw new Error('文件不能超过 8 MB。');
+            const content = data.kind === 'voice' ? await window.WorkshopAudio.convert(chosen) : chosen;
+            await uploadFile(data, group, content);
+            status(`正在保存 ${++done}/${files.length} 个样本…`);
+          }
+        } catch (error) {
+          const reason = error.name === 'EncodingError' ? '音频无法读取，请选择有效的音频文件。' : error.message;
+          throw new Error(`已确认保存 ${done}/${files.length} 个样本。在“${files[done].name}”处中断，请核对后再上传剩余文件。${reason}`);
+        } finally { await refreshDetail(`已保存 ${done} 个样本。`); }
       }));
       actions.append(btn(data.kind === 'image' ? '上传图片' : '上传音频', () => file.click()));
       if (data.kind === 'voice') actions.append(btn('录制 2 秒', () => record(data, group)));
     }
     card.append(actions);
   }
-  async function uploadTexts(data, group, lines) {
+  async function uploadTexts(data, group, lines, field, fromFile = false) {
     if (!lines.length || lines.length > 5000) throw new Error('每次请添加 1–5000 条文本。');
     let done = 0;
     try { for (const text of lines) { await request(`/api/datasets/${data.id}/samples`, {method:'POST',body:fields({label:group.label,text})}); done++; status(`正在保存 ${done}/${lines.length} 条文本…`); } }
-    finally { await refreshDetail(`已保存 ${done} 条文本。`); }
+    catch (error) {
+      throw new Error(`已确认保存 ${done}/${lines.length} 条文本。其余内容已保留在文本框中，请先核对后再提交。${error.message}`);
+    } finally {
+      const remaining = lines.slice(done).join('\n');
+      field.value = fromFile ? [field.value, remaining].filter(Boolean).join('\n') : remaining;
+      await refreshDetail(`已保存 ${done} 条文本。`);
+    }
   }
   async function uploadFile(data, group, content) {
     const form = new FormData(); form.append('label',group.label); form.append('sample',content,data.kind === 'image' ? 'sample.jpg' : 'sample.wav');
@@ -214,7 +262,7 @@
     await action(async () => { const data = await request('/api/datasets',{method:'POST',body:fields(answer)}); if(data.kind!=='tabular')for (const label of ['类别1','类别2']) await request(`/api/datasets/${data.id}/classes`,{method:'POST',body:fields({label})}); await openDetail(data.id); await loadList(); status(data.kind==='tabular'?'表格数据集已创建，请上传 CSV 或 Excel。':'数据集已创建，可以修改类别名称并添加素材。'); });
   });
   $('datasetSearch').addEventListener('input', renderList);
-  $('refreshDatasetLibrary').addEventListener('click', () => action(loadList));
+  $('refreshDatasetLibrary').addEventListener('click', () => action(async () => { await loadList(); status('数据集列表已刷新。'); }));
   document.querySelectorAll('[data-dataset-kind]').forEach(n => n.addEventListener('click', () => {
     if (locked) return; filter = n.dataset.datasetKind; document.querySelectorAll('[data-dataset-kind]').forEach(other => { const active = other === n; other.classList.toggle('active',active); other.setAttribute('aria-pressed',String(active)); }); action(showHome);
   }));
