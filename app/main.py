@@ -2,17 +2,17 @@ import asyncio
 import io
 import logging
 import json
-import warnings
+from functools import wraps
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps, UnidentifiedImageError
-from starlette.concurrency import run_in_threadpool
 from starlette.formparsers import MultiPartParser
 from starlette.responses import JSONResponse
 
+from .backend_tasks import run_in_threadpool
 from .catalog import ROOT, TASKS, catalog
 from .inference import Engine
 from .labs import chat, ocr, palette, poetry, qr, summarize, translate
@@ -30,6 +30,7 @@ app = FastAPI(title='省实 AI · AI体验与训练工作坊', version='1.86.43'
 engine = Engine()
 # One inference at a time keeps memory and CPU usage predictable on classroom PCs.
 inference_lock = asyncio.Lock()
+decode_lock = asyncio.Lock()
 INFERENCE_BUSY = '本机正在处理另一项任务，请稍后重试。'
 voice_lock = asyncio.Lock()
 assistant_lock = asyncio.Lock()
@@ -50,7 +51,18 @@ class UploadLimitMiddleware:
         short_text = scope.get('path') in {'/api/semantic/compare', '/api/courses/notice/extract'}
         lesson_ten = scope.get('path') == '/api/courses/lesson-ten/generate'
         limit = 12 * 1024 if short_text or lesson_ten else MAX_REQUEST_BYTES
-        too_large = '创作要求过长，请缩短后重试。' if lesson_ten else ('句子内容过长，请缩短后重试。' if short_text else ('表格请求内容过大，请缩小后重试。单个文件最多 5 MB。' if scope.get('path','').startswith('/api/tabular/') else '图片超过 12 MB，请压缩后重试。'))
+        if lesson_ten:
+            too_large = '创作要求过长，请缩短后重试。'
+        elif short_text:
+            too_large = '句子内容过长，请缩短后重试。'
+        elif scope['path'].startswith('/api/tabular/'):
+            too_large = '表格请求内容过大，请缩小后重试。单个文件最多 5 MB。'
+        elif scope['path'].startswith('/api/speaker/'):
+            too_large = '录音超过 2 MB，请使用 2–10 秒的讲话片段。'
+        elif scope['path'] in {'/api/infer', '/api/lab'}:
+            too_large = '图片超过 12 MB，请压缩后重试。'
+        else:
+            too_large = '请求内容过大，请缩小文件或减少提交内容后重试。'
         headers = dict(scope['headers'])
         try:
             if int(headers.get(b'content-length', b'0')) > limit:
@@ -101,6 +113,41 @@ class PageUpdateMiddleware:
 
 app.add_middleware(UploadLimitMiddleware)
 app.add_middleware(PageUpdateMiddleware)
+
+@app.exception_handler(OSError)
+async def storage_error(request: Request, exc: OSError):
+    if not request.scope['path'].startswith('/api/'):
+        raise exc
+    logging.exception('Local file operation failed')
+    return JSONResponse({'detail': '本机文件读写失败，请检查磁盘空间和目录权限，刷新核对后再试。'}, status_code=500)
+
+
+def serialized_workshop_call(fn):
+    """Serialize local edits and exports without blocking the ASGI event loop."""
+    @wraps(fn)
+    async def write(*args, **kwargs):
+        async with inference_lock:
+            return await run_in_threadpool(fn, *args, **kwargs)
+    return write
+
+
+async def run_model(fn, *args):
+    if inference_lock.locked():
+        raise HTTPException(429, INFERENCE_BUSY)
+    async with inference_lock:
+        try:
+            return await run_in_threadpool(fn, *args)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        except (ImportError, FileNotFoundError):
+            logging.exception('Missing local model or runtime')
+            raise HTTPException(503, '缺少模型文件或运行组件，请检查便携版是否完整。')
+        except OSError:
+            raise
+        except Exception:
+            logging.exception('Model execution failed')
+            raise HTTPException(500, '本机模型未完成计算，请重试或查看启动窗口。')
+
 
 @app.get('/api/health')
 def health():
@@ -178,18 +225,18 @@ def workshop_datasets():
     return sorted(list_datasets() + tabular.projects(), key=lambda p:p.get('updated_at',p.get('created_at','')), reverse=True)
 
 @app.post('/api/workshop/datasets')
-async def workshop_create(name: str = Form(...), kind: str = Form('image'), source_dataset_id: str = Form('')):
-    async with inference_lock:
-        try:
-            if kind == 'tabular':
-                source = source_dataset_id or tabular.create_dataset(name)['id']
-                return tabular.create_project(source, name)['dataset']
-            if source_dataset_id:
-                if library.source(source_dataset_id)['kind'] != kind:
-                    raise ValueError('请选择与训练项目类型一致的数据集。')
-                return library.create_project(source_dataset_id, name)['dataset']
-            return create_dataset(name, kind)
-        except ValueError as exc: raise HTTPException(400, str(exc))
+@serialized_workshop_call
+def workshop_create(name: str = Form(...), kind: str = Form('image'), source_dataset_id: str = Form('')):
+    try:
+        if kind == 'tabular':
+            source = source_dataset_id or tabular.create_dataset(name)['id']
+            return tabular.create_project(source, name)['dataset']
+        if source_dataset_id:
+            if library.source(source_dataset_id)['kind'] != kind:
+                raise ValueError('请选择与训练项目类型一致的数据集。')
+            return library.create_project(source_dataset_id, name)['dataset']
+        return create_dataset(name, kind)
+    except ValueError as exc: raise HTTPException(400, str(exc))
 
 
 @app.get('/api/datasets')
@@ -198,17 +245,17 @@ def dataset_library_list():
 
 
 @app.post('/api/datasets')
-async def dataset_library_create(name: str = Form(...), kind: str = Form('image')):
-    async with inference_lock:
-        try: return tabular.create_dataset(name) if kind == 'tabular' else create_dataset(name, kind, library_only=True)
-        except ValueError as exc: raise HTTPException(400, str(exc))
+@serialized_workshop_call
+def dataset_library_create(name: str = Form(...), kind: str = Form('image')):
+    try: return tabular.create_dataset(name) if kind == 'tabular' else create_dataset(name, kind, library_only=True)
+    except ValueError as exc: raise HTTPException(400, str(exc))
 
 
 @app.post('/api/courses/lesson-two/datasets')
-async def course_dataset(name: str = Form(...), first: str = Form(...), second: str = Form(...), task: str = Form(...), rule: str = Form(...)):
-    async with inference_lock:
-        try: return course_data.create(name, first, second, task, rule)
-        except ValueError as exc: raise HTTPException(400, str(exc))
+@serialized_workshop_call
+def course_dataset(name: str = Form(...), first: str = Form(...), second: str = Form(...), task: str = Form(...), rule: str = Form(...)):
+    try: return course_data.create(name, first, second, task, rule)
+    except ValueError as exc: raise HTTPException(400, str(exc))
 
 
 @app.get('/api/datasets/{dataset_id}/lesson-two')
@@ -218,10 +265,10 @@ def course_dataset_detail(dataset_id: str):
 
 
 @app.put('/api/datasets/{dataset_id}/lesson-two')
-async def course_dataset_notes(dataset_id: str, payload: dict):
-    async with inference_lock:
-        try: return course_data.save_notes(dataset_id, payload)
-        except ValueError as exc: raise HTTPException(400, str(exc))
+@serialized_workshop_call
+def course_dataset_notes(dataset_id: str, payload: dict):
+    try: return course_data.save_notes(dataset_id, payload)
+    except ValueError as exc: raise HTTPException(400, str(exc))
 
 
 @app.get('/api/datasets/{dataset_id}/image-audit')
@@ -232,10 +279,10 @@ async def course_dataset_audit(dataset_id: str):
 
 
 @app.patch('/api/datasets/{dataset_id}/samples/{sample_id}')
-async def library_sample_move(dataset_id: str, sample_id: str, label: str = Form(...)):
-    async with inference_lock:
-        try: return course_data.move_sample(dataset_id, sample_id, label)
-        except ValueError as exc: raise HTTPException(400, str(exc))
+@serialized_workshop_call
+def library_sample_move(dataset_id: str, sample_id: str, label: str = Form(...)):
+    try: return course_data.move_sample(dataset_id, sample_id, label)
+    except ValueError as exc: raise HTTPException(400, str(exc))
 
 
 @app.get('/api/datasets/{dataset_id}')
@@ -245,31 +292,31 @@ def dataset_library_detail(dataset_id: str):
 
 
 @app.patch('/api/datasets/{dataset_id}')
-async def dataset_library_rename(dataset_id: str, name: str = Form(...)):
-    async with inference_lock:
-        try: return tabular.rename('datasets',dataset_id,name) if tabular.exists('datasets',dataset_id) else library.rename(dataset_id, name)
-        except ValueError as exc: raise HTTPException(400, str(exc))
+@serialized_workshop_call
+def dataset_library_rename(dataset_id: str, name: str = Form(...)):
+    try: return tabular.rename('datasets',dataset_id,name) if tabular.exists('datasets',dataset_id) else library.rename(dataset_id, name)
+    except ValueError as exc: raise HTTPException(400, str(exc))
 
 
 @app.delete('/api/datasets/{dataset_id}')
-async def dataset_library_remove(dataset_id: str):
-    async with inference_lock:
-        try: return tabular.remove('datasets',dataset_id) if tabular.exists('datasets',dataset_id) else library.remove(dataset_id)
-        except ValueError as exc: raise HTTPException(409, str(exc))
+@serialized_workshop_call
+def dataset_library_remove(dataset_id: str):
+    try: return tabular.remove('datasets',dataset_id) if tabular.exists('datasets',dataset_id) else library.remove(dataset_id)
+    except ValueError as exc: raise HTTPException(409, str(exc))
 
 
 @app.post('/api/datasets/{dataset_id}/projects')
-async def dataset_library_use(dataset_id: str, name: str = Form(...)):
-    async with inference_lock:
-        try: return tabular.create_project(dataset_id,name) if tabular.exists('datasets',dataset_id) else library.create_project(dataset_id, name)
-        except ValueError as exc: raise HTTPException(400, str(exc))
+@serialized_workshop_call
+def dataset_library_use(dataset_id: str, name: str = Form(...)):
+    try: return tabular.create_project(dataset_id,name) if tabular.exists('datasets',dataset_id) else library.create_project(dataset_id, name)
+    except ValueError as exc: raise HTTPException(400, str(exc))
 
 
 @app.post('/api/workshop/datasets/{project_id}/source')
-async def workshop_source(project_id: str, source_dataset_id: str = Form(...)):
-    async with inference_lock:
-        try: return library.bind_project(project_id, source_dataset_id)
-        except ValueError as exc: raise HTTPException(400, str(exc))
+@serialized_workshop_call
+def workshop_source(project_id: str, source_dataset_id: str = Form(...)):
+    try: return library.bind_project(project_id, source_dataset_id)
+    except ValueError as exc: raise HTTPException(400, str(exc))
 
 
 @app.post('/api/datasets/{dataset_id}/samples')
@@ -292,26 +339,26 @@ def library_sample_file(dataset_id: str, sample_id: str):
 
 
 @app.delete('/api/datasets/{dataset_id}/samples/{sample_id}')
-async def library_sample_remove(dataset_id: str, sample_id: str):
-    async with inference_lock:
-        try: return remove_sample(dataset_id, sample_id, canonical=True)
-        except ValueError as exc: raise HTTPException(400, str(exc))
+@serialized_workshop_call
+def library_sample_remove(dataset_id: str, sample_id: str):
+    try: return remove_sample(dataset_id, sample_id, canonical=True)
+    except ValueError as exc: raise HTTPException(400, str(exc))
 
 
 @app.post('/api/datasets/{dataset_id}/classes')
-async def library_class(dataset_id: str, label: str = Form(...), previous: str = Form(''), remove: bool = Form(False)):
-    async with inference_lock:
-        try: return update_class(dataset_id, label, previous, remove, canonical=True)
-        except ValueError as exc: raise HTTPException(400, str(exc))
+@serialized_workshop_call
+def library_class(dataset_id: str, label: str = Form(...), previous: str = Form(''), remove: bool = Form(False)):
+    try: return update_class(dataset_id, label, previous, remove, canonical=True)
+    except ValueError as exc: raise HTTPException(400, str(exc))
 
 
 @app.put('/api/datasets/{dataset_id}/annotations/{sample_id}')
-async def detection_annotation(dataset_id: str, sample_id: str, payload: dict):
+@serialized_workshop_call
+def detection_annotation(dataset_id: str, sample_id: str, payload: dict):
     from .detection_data import save_annotation
-    async with inference_lock:
-        try:
-            return save_annotation(dataset_id,sample_id,payload.get('boxes'),payload.get('status'),payload.get('expected_revision'))
-        except ValueError as exc: raise HTTPException(400,str(exc))
+    try:
+        return save_annotation(dataset_id,sample_id,payload.get('boxes'),payload.get('status'),payload.get('expected_revision'))
+    except ValueError as exc: raise HTTPException(400,str(exc))
 
 
 @app.get('/api/datasets/{dataset_id}/versions/{revision}')
@@ -333,16 +380,16 @@ def workshop_project(dataset_id: str):
     except ValueError as exc: raise HTTPException(404, str(exc))
 
 @app.patch('/api/workshop/datasets/{dataset_id}')
-async def workshop_rename(dataset_id: str, name: str = Form(...)):
-    async with inference_lock:
-        try: return tabular.rename('projects',dataset_id,name) if tabular.exists('projects',dataset_id) else rename_project(dataset_id, name)
-        except ValueError as exc: raise HTTPException(400, str(exc))
+@serialized_workshop_call
+def workshop_rename(dataset_id: str, name: str = Form(...)):
+    try: return tabular.rename('projects',dataset_id,name) if tabular.exists('projects',dataset_id) else rename_project(dataset_id, name)
+    except ValueError as exc: raise HTTPException(400, str(exc))
 
 @app.delete('/api/workshop/datasets/{dataset_id}')
-async def workshop_delete(dataset_id: str):
-    async with inference_lock:
-        try: return tabular.remove('projects',dataset_id) if tabular.exists('projects',dataset_id) else delete_project(dataset_id)
-        except ValueError as exc: raise HTTPException(404, str(exc))
+@serialized_workshop_call
+def workshop_delete(dataset_id: str):
+    try: return tabular.remove('projects',dataset_id) if tabular.exists('projects',dataset_id) else delete_project(dataset_id)
+    except ValueError as exc: raise HTTPException(404, str(exc))
 
 @app.post('/api/workshop/datasets/{dataset_id}/samples')
 async def workshop_sample(dataset_id: str, label: str = Form(...), text: str = Form(''), sample: UploadFile | None = File(None)):
@@ -366,16 +413,16 @@ def workshop_sample_file(dataset_id: str, sample_id: str):
     except ValueError as exc: raise HTTPException(404, str(exc))
 
 @app.delete('/api/workshop/datasets/{dataset_id}/samples/{sample_id}')
-async def workshop_sample_remove(dataset_id: str, sample_id: str):
-    async with inference_lock:
-        try: return remove_sample(dataset_id, sample_id)
-        except ValueError as exc: raise HTTPException(400, str(exc))
+@serialized_workshop_call
+def workshop_sample_remove(dataset_id: str, sample_id: str):
+    try: return remove_sample(dataset_id, sample_id)
+    except ValueError as exc: raise HTTPException(400, str(exc))
 
 @app.post('/api/workshop/datasets/{dataset_id}/classes')
-async def workshop_class(dataset_id: str, label: str = Form(...), previous: str = Form(''), remove: bool = Form(False)):
-    async with inference_lock:
-        try: return update_class(dataset_id, label, previous, remove)
-        except ValueError as exc: raise HTTPException(400, str(exc))
+@serialized_workshop_call
+def workshop_class(dataset_id: str, label: str = Form(...), previous: str = Form(''), remove: bool = Form(False)):
+    try: return update_class(dataset_id, label, previous, remove)
+    except ValueError as exc: raise HTTPException(400, str(exc))
 
 @app.post('/api/workshop/datasets/{dataset_id}/train')
 async def workshop_train(dataset_id: str, learning_rate: float = Form(.01), epochs: int = Form(50),
@@ -426,10 +473,10 @@ async def workshop_train(dataset_id: str, learning_rate: float = Form(.01), epoc
 
 
 @app.post('/api/courses/lesson-three/projects')
-async def lesson_three_create(source_dataset_id: str = Form(...), name: str = Form(...)):
-    async with inference_lock:
-        try: return course_three.create(source_dataset_id, name)
-        except ValueError as exc: raise HTTPException(400, str(exc))
+@serialized_workshop_call
+def lesson_three_create(source_dataset_id: str = Form(...), name: str = Form(...)):
+    try: return course_three.create(source_dataset_id, name)
+    except ValueError as exc: raise HTTPException(400, str(exc))
 
 
 @app.get('/api/workshop/datasets/{project_id}/lesson-three')
@@ -439,23 +486,24 @@ def lesson_three_detail(project_id: str):
 
 
 @app.put('/api/workshop/datasets/{project_id}/lesson-three')
-async def lesson_three_notes(project_id: str, payload: dict):
-    async with inference_lock:
-        try: return course_three.growth(project_id, payload)
-        except ValueError as exc: raise HTTPException(400, str(exc))
+@serialized_workshop_call
+def lesson_three_notes(project_id: str, payload: dict):
+    try: return course_three.growth(project_id, payload)
+    except ValueError as exc: raise HTTPException(400, str(exc))
 
 
 @app.post('/api/workshop/datasets/{project_id}/lesson-three/models')
-async def lesson_three_model(project_id: str, slot: str = Form(...), model_id: str = Form(...)):
-    async with inference_lock:
-        try: return course_three.pin(project_id, slot, model_id)
-        except ValueError as exc: raise HTTPException(400, str(exc))
+@serialized_workshop_call
+def lesson_three_model(project_id: str, slot: str = Form(...), model_id: str = Form(...)):
+    try: return course_three.pin(project_id, slot, model_id)
+    except ValueError as exc: raise HTTPException(400, str(exc))
 
 
 @app.post('/api/workshop/datasets/{project_id}/lesson-three/trials')
 async def lesson_three_trial(project_id: str, truth: str = Form(''), outside: bool = Form(False), guess: str = Form(...), condition: str = Form(...), sample: UploadFile = File(...)):
     try:
         content = await sample.read(8 * 1024 * 1024 + 1)
+        if len(content) > 8 * 1024 * 1024: raise HTTPException(413, '样本超过 8 MB。')
         async with inference_lock:
             return await run_in_threadpool(course_three.trial, project_id, content, truth, outside, guess, condition)
     except ValueError as exc: raise HTTPException(400, str(exc))
@@ -479,6 +527,7 @@ async def lesson_three_compare(project_id: str, trial_id: str):
 async def lesson_three_supplement(project_id: str, label: str = Form(...), sample: UploadFile = File(...)):
     try:
         content = await sample.read(8 * 1024 * 1024 + 1)
+        if len(content) > 8 * 1024 * 1024: raise HTTPException(413, '样本超过 8 MB。')
         async with inference_lock:
             return await run_in_threadpool(course_three.supplement, project_id, content, label)
     except ValueError as exc: raise HTTPException(400, str(exc))
@@ -489,12 +538,12 @@ async def workshop_evaluate(model_id: str, text: str = Form(''), sample: UploadF
     try:
         content = await sample.read(8 * 1024 * 1024 + 1) if sample else b''
         if len(content) > 8 * 1024 * 1024: raise HTTPException(413, '测试样本超过 8 MB。')
-        return await run_in_threadpool(evaluate, model_id, text, content, sample.filename if sample else '')
-    except ValueError as exc: raise HTTPException(400, str(exc))
+        return await run_model(evaluate, model_id, text, content, sample.filename if sample else '')
     finally:
         if sample: await sample.close()
 
 @app.get('/api/workshop/models/{model_id}/export')
+@serialized_workshop_call
 def workshop_export(model_id: str, format: str = 'json'):
     try:
         model, _ = get_model(model_id)
@@ -519,6 +568,7 @@ def workshop_model(model_id: str):
     except ValueError as exc: raise HTTPException(404, str(exc))
 
 @app.post('/api/workshop/models/{model_id}/deploy')
+@serialized_workshop_call
 def workshop_deploy(model_id: str):
     try: return deploy(model_id)
     except ValueError as exc: raise HTTPException(400, str(exc))
@@ -531,7 +581,7 @@ def workshop_share(token: str):
 @app.post('/api/workshop/share/{token}/evaluate')
 async def workshop_share_evaluate(token: str, text: str = Form(''), sample: UploadFile | None = File(None)):
     try:
-        info = shared_model(token)
+        info = await run_in_threadpool(shared_model, token)
     except ValueError as exc:
         raise HTTPException(404, str(exc))
     return await workshop_evaluate(info['model_id'], text, sample)
@@ -542,32 +592,45 @@ def workshop_share_page(token: str):
     except ValueError as exc: raise HTTPException(404, str(exc))
     return FileResponse(ROOT / 'static' / 'workshop-share.html')
 
+def decode_picture(data, size, camera, doodle):
+    try:
+        with Image.open(io.BytesIO(data)) as source:
+            if source.width * source.height > Image.MAX_IMAGE_PIXELS:
+                raise ValueError('Image too large')
+            supported = {'JPEG', 'PNG', 'WEBP'} if camera else {'JPEG', 'PNG', 'WEBP', 'BMP'}
+            if source.format not in supported:
+                raise HTTPException(415, '取景图片格式无效。' if camera else '请选择 JPG、PNG、WebP 或 BMP 图片。')
+            oriented = ImageOps.exif_transpose(source)
+            if doodle and (oriented.mode in ('RGBA', 'LA') or 'transparency' in oriented.info):
+                rgba = oriented.convert('RGBA')
+                oriented = Image.alpha_composite(Image.new('RGBA', rgba.size, 'white'), rgba)
+            picture = oriented.convert('RGB')
+            picture.thumbnail(size)
+            return picture
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning):
+        raise HTTPException(400, '无法读取摄像头画面，请重新开启摄像头。' if camera else '图片无法读取或分辨率过大，请换一张图片。')
+
+
+async def read_picture(image, size, *, camera=False, doodle=False):
+    limit = 1024 * 1024 if camera else MAX_BYTES
+    try:
+        data = await image.read(limit + 1)
+    finally:
+        await image.close()
+    if len(data) > limit:
+        raise HTTPException(413, '取景图片过大，请重新开启摄像头。' if camera else '图片超过 12 MB，请压缩后重试。')
+    # Validate before the busy check, but keep only one full-size decode in memory.
+    async with decode_lock:
+        return await run_in_threadpool(decode_picture, data, size, camera, doodle)
+
+
 @app.post('/api/infer')
 async def infer(task: str = Form(...), threshold: float = Form(.35), image: UploadFile = File(...)):
     if task not in TASKS or TASKS[task].get('kind') is not None:
         raise HTTPException(400, '请选择有效的视觉任务。')
     if not .1 <= threshold <= .9:
         raise HTTPException(400, '置信度阈值应在 0.1 到 0.9 之间。')
-    try:
-        data = await image.read(MAX_BYTES + 1)
-    finally:
-        await image.close()
-    if len(data) > MAX_BYTES:
-        raise HTTPException(413, '图片超过 12 MB，请压缩后重试。')
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter('error', Image.DecompressionBombWarning)
-            with Image.open(io.BytesIO(data)) as source:
-                if source.format not in {'JPEG', 'PNG', 'WEBP', 'BMP'}:
-                    raise HTTPException(415, '请选择 JPG、PNG、WebP 或 BMP 图片。')
-                oriented = ImageOps.exif_transpose(source)
-                if task == 'doodle' and (oriented.mode in ('RGBA', 'LA') or 'transparency' in oriented.info):
-                    rgba = oriented.convert('RGBA')
-                    oriented = Image.alpha_composite(Image.new('RGBA', rgba.size, 'white'), rgba)
-                rgb = oriented.convert('RGB')
-                rgb.thumbnail((1600, 1600))
-    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning):
-        raise HTTPException(400, '图片无法读取或分辨率过大，请换一张图片。')
+    rgb = await read_picture(image, (1600, 1600), doodle=task == 'doodle')
     if inference_lock.locked():
         raise HTTPException(429, INFERENCE_BUSY)
     async with inference_lock:
@@ -659,35 +722,19 @@ async def lab(lab_id: str = Form(...), action: str = Form(''), text: str = Form(
                 conversation = [{'role': item['role'], 'content': item['content']} for item in conversation]
             except (ValueError, TypeError, RecursionError):
                 raise HTTPException(400, '对话记录格式无效，请新建对话后重试。')
-        if inference_lock.locked():
-            raise HTTPException(429, INFERENCE_BUSY)
-        async with inference_lock:
-            worker = {'poetry': lambda: poetry(text, action or 'generate'), 'chat': lambda: chat(text, conversation), 'summary': lambda: summarize(text), 'translation': lambda: translate(text, action or 'auto')}[lab_id]
-            try:
-                return await run_in_threadpool(worker)
-            except ValueError as exc:
-                raise HTTPException(400, str(exc))
+        if lab_id == 'poetry':
+            return await run_model(poetry, text, action or 'generate')
+        if lab_id == 'chat':
+            return await run_model(chat, text, conversation)
+        if lab_id == 'summary':
+            return await run_model(summarize, text)
+        return await run_model(translate, text, action or 'auto')
     if lab_id in {'stt', 'tts'}:
         raise HTTPException(400, '语音功能在浏览器中直接完成，无需调用本机模型。')
     if lab_id in {'ocr', 'qr', 'palette'}:
         if image is None:
             raise HTTPException(422, '请先添加一张图片。')
-        try:
-            data = await image.read(12 * 1024 * 1024 + 1)
-        finally:
-            await image.close()
-        if len(data) > 12 * 1024 * 1024:
-            raise HTTPException(413, '图片超过 12 MB，请压缩后重试。')
-        try:
-            with warnings.catch_warnings():
-                warnings.simplefilter('error', Image.DecompressionBombWarning)
-                with Image.open(io.BytesIO(data)) as source:
-                    if source.format not in {'JPEG', 'PNG', 'WEBP', 'BMP'}:
-                        raise HTTPException(415, '请选择 JPG、PNG、WebP 或 BMP 图片。')
-                    picture = ImageOps.exif_transpose(source).convert('RGB')
-                    picture.thumbnail((1800, 1800))
-        except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning):
-            raise HTTPException(400, '图片无法读取，请换一张清晰图片。')
+        picture = await read_picture(image, (1800, 1800))
         if inference_lock.locked():
             raise HTTPException(429, INFERENCE_BUSY)
         async with inference_lock:
@@ -705,22 +752,7 @@ async def lab(lab_id: str = Form(...), action: str = Form(''), text: str = Form(
 async def surf_track(image: UploadFile = File(...), previous_x: float | None = Form(None)):
     if previous_x is not None and not 0 <= previous_x <= 1:
         raise HTTPException(400, '位置参数无效。')
-    try:
-        data = await image.read(1024 * 1024 + 1)
-    finally:
-        await image.close()
-    if len(data) > 1024 * 1024:
-        raise HTTPException(413, '取景图片过大，请重新开启摄像头。')
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter('error', Image.DecompressionBombWarning)
-            with Image.open(io.BytesIO(data)) as source:
-                if source.format not in {'JPEG', 'PNG', 'WEBP'}:
-                    raise HTTPException(415, '取景图片格式无效。')
-                frame = ImageOps.exif_transpose(source).convert('RGB')
-                frame.thumbnail((640, 480))
-    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning):
-        raise HTTPException(400, '无法读取摄像头画面，请重新开启摄像头。')
+    frame = await read_picture(image, (640, 480), camera=True)
     if inference_lock.locked():
         raise HTTPException(429, '本机正在处理其他画面，请稍后重试。')
     async with inference_lock:
@@ -734,22 +766,7 @@ async def surf_track(image: UploadFile = File(...), previous_x: float | None = F
 
 @app.post('/api/meme/track')
 async def meme_track(image: UploadFile = File(...)):
-    try:
-        data = await image.read(1024 * 1024 + 1)
-    finally:
-        await image.close()
-    if len(data) > 1024 * 1024:
-        raise HTTPException(413, '取景图片过大，请重新开启摄像头。')
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter('error', Image.DecompressionBombWarning)
-            with Image.open(io.BytesIO(data)) as source:
-                if source.format not in {'JPEG', 'PNG', 'WEBP'}:
-                    raise HTTPException(415, '取景图片格式无效。')
-                frame = ImageOps.exif_transpose(source).convert('RGB')
-                frame.thumbnail((640, 480))
-    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning):
-        raise HTTPException(400, '无法读取摄像头画面，请重新开启摄像头。')
+    frame = await read_picture(image, (640, 480), camera=True)
     if inference_lock.locked():
         raise HTTPException(429, '本机正在处理其他画面，请稍后重试。')
     async with inference_lock:

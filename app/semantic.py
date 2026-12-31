@@ -26,7 +26,7 @@ def cosine_scores(vectors):
     if vectors.ndim != 2 or not np.isfinite(vectors).all():
         raise ValueError('句子特征无法计算，请重试。')
     norms = np.linalg.norm(vectors, axis=1, keepdims=True)
-    if (norms < 1e-8).any():
+    if not np.isfinite(norms).all() or (norms < 1e-8).any():
         raise ValueError('句子特征无法计算，请换一句话重试。')
     normalized = vectors / norms
     return normalized, np.clip(normalized[1:] @ normalized[0], -1.0, 1.0)
@@ -38,7 +38,10 @@ def compare(texts):
     inputs = bge_inputs(texts)
     if (inputs['attention_mask'].sum(axis=1) >= 512).any():
         raise ValueError('这句话分词后过长，请缩短后重试。')
-    hidden = bge_session().run(['last_hidden_state'], inputs)[0]
+    outputs = bge_session().run(['last_hidden_state'], inputs)
+    hidden = np.asarray(outputs[0]) if outputs else np.empty(0)
+    if hidden.ndim != 3 or hidden.shape[0] != len(texts) or not hidden.shape[1]:
+        raise ValueError('句子特征不完整，请重试。')
     normalized, scores = cosine_scores(hidden[:, 0, :])
     return {
         'model': MODEL, 'dimension': int(normalized.shape[1]), 'reference': texts[0],

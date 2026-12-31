@@ -10,7 +10,7 @@ from pathlib import Path
 import time
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.concurrency import run_in_threadpool
+from .backend_tasks import run_in_threadpool
 
 # Only the two tested, local fp16 safetensors variants. Do not infer a model ID
 # from a directory label alone or accept model paths from the browser.

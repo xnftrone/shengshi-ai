@@ -33,7 +33,10 @@ def recognizer():
         value = MODEL / name
         if not value.is_file():
             raise FileNotFoundError(name)
-        relative = os.path.relpath(value)
+        try:
+            relative = os.path.relpath(value)
+        except ValueError:  # Windows cannot make a relative path across drives.
+            return str(value)
         return relative if relative.isascii() else str(value)
     return sherpa_onnx.OfflineRecognizer.from_sense_voice(
         model=path('model.int8.onnx'), tokens=path('tokens.txt'),

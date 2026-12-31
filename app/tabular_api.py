@@ -5,7 +5,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel
-from starlette.concurrency import run_in_threadpool
+from .backend_tasks import run_in_threadpool
 from . import tabular as t
 
 

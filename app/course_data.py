@@ -1,10 +1,10 @@
 """Lesson two works on canonical image datasets; notes never change training versions."""
 import hashlib
-import json
 from datetime import datetime, timezone
 
 from . import workshop as work
 from . import dataset_library as library
+from .workshop_storage import atomic_json, read_record
 
 
 def image_source(dataset_id):
@@ -47,31 +47,29 @@ def create(name, first, second, task, rule):
     if not notes['task'] or not notes['rule']:
         raise ValueError('请先填写要教AI做什么，以及分类规则。')
     meta = work.create_dataset(name, 'image', library_only=True)
-    for label in [first, second]:
-        work.update_class(meta['id'], label, canonical=True)
-    save_notes(meta['id'], notes)
+    work.update_class(meta['id'], first, canonical=True)
+    updated = work.update_class(meta['id'], second, canonical=True)
+    save_notes(meta['id'], {**notes, 'revision': updated['dataset']['revision']})
     return detail(meta['id'])
 
 
 def notes(dataset_id):
     image_source(dataset_id)
     path = work.WORK_ROOT / dataset_id / 'course-lesson-two.json'
-    return json.loads(path.read_text(encoding='utf-8')) if path.is_file() else None
+    return read_record(path) if path.is_file() else None
 
 
 def save_notes(dataset_id, payload):
     meta = image_source(dataset_id)
     data = validate_notes(payload)
     # A student can only mark the exact data revision that was actually reviewed.
-    revision = payload.get('revision', meta.get('revision', 0))
+    revision = payload.get('revision')
     if type(revision) is not int or revision != meta.get('revision', 0):
         raise ValueError('素材已发生变化，请刷新数据，重新检查后保存说明。')
     data.update({'dataset_id': dataset_id, 'revision': revision,
                  'saved_at': datetime.now(timezone.utc).isoformat(timespec='seconds')})
     path = work.WORK_ROOT / dataset_id / 'course-lesson-two.json'
-    temporary = path.with_suffix('.tmp')
-    temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
-    temporary.replace(path)
+    atomic_json(path, data, indent=2)
     return data
 
 
@@ -98,7 +96,11 @@ def move_sample(dataset_id, sample_id, label):
     if target.exists():
         raise ValueError('目标类别已有相同编号的样本。')
     old.rename(target)
-    work._touch(dataset_id, canonical=True)
+    try:
+        work._touch(dataset_id, canonical=True)
+    except Exception:
+        target.rename(old)
+        raise
     return {'sample_id': sample_id, 'label': label}
 
 

@@ -17,15 +17,21 @@ def model_available():
 def _get_model():
     global _model, _load_error
     if _model is not None: return _model
-    if _load_error is not None: return None
     try:
         from llama_cpp import Llama
         _model = Llama(model_path=str(MODEL_PATH), n_ctx=2048,
                        n_threads=min(4, os.cpu_count() or 4), n_batch=128,
                        n_gpu_layers=0, verbose=False)
-    except Exception as exc:
-        _load_error = str(exc); return None
+    except Exception:
+        _load_error = '本机文本模型加载失败，请检查模型文件和运行组件后重试。'
+        return None
+    _load_error = None
     return _model
+
+
+class ContextLimitError(ValueError):
+    """The caller can shorten the input. Other model failures use the fallback."""
+
 
 def chat_messages(model, prompt, system, history, max_tokens):
     """Keep complete recent turns within this CPU model's context window."""
@@ -36,16 +42,17 @@ def chat_messages(model, prompt, system, history, max_tokens):
     while len(messages) > 2 and cost() > budget:
         del messages[1:3]
     if cost() > budget:
-        raise ValueError('这条消息太长，请缩短后再发送。')
+        raise ContextLimitError('这条消息太长，请缩短后再发送。')
     return messages
 
 
 def generate(prompt, system='你是一个友善、准确、简洁的中文助手。', max_tokens=180, temperature=.65, history=None, grammar=None, require_complete=False, keep_raw=False):
+    global _load_error
     model = _get_model()
     if model is None: return None
-    messages = (chat_messages(model, prompt, system, history, max_tokens) if history is not None else
-                [{'role':'system','content':system},{'role':'user','content':prompt}])
     try:
+        messages = (chat_messages(model, prompt, system, history, max_tokens) if history is not None else
+                    [{'role':'system','content':system},{'role':'user','content':prompt}])
         options = {}
         if grammar is not None:
             from llama_cpp import LlamaGrammar
@@ -54,13 +61,18 @@ def generate(prompt, system='你是一个友善、准确、简洁的中文助手
             messages=messages,
             max_tokens=max_tokens, temperature=temperature, top_p=.9, repeat_penalty=1.08, **options)
         choice = result['choices'][0]
+        _load_error = None
         if require_complete and choice.get('finish_reason') == 'length':
             return None
         raw = choice['message']['content']
+        if not isinstance(raw, str):
+            raise ValueError()
         return raw if keep_raw else raw.strip()
-    except Exception as exc:
-        global _load_error
-        _load_error = str(exc); return None
+    except ContextLimitError:
+        raise
+    except Exception:
+        _load_error = '本机文本模型生成失败，请稍后重试。'
+        return None
 
 
 SERVICE_TIMEOUT = 90

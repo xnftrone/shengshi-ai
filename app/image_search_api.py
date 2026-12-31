@@ -1,17 +1,46 @@
 """Image gallery/retrieval endpoints share the app's bounded CPU work lock."""
 import json
+import sqlite3
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
-from starlette.concurrency import run_in_threadpool
+from fastapi.routing import APIRoute
 
 from . import image_search as search
+from .backend_tasks import run_in_threadpool
+
+
+def failure_message(error):
+    if isinstance(error, search.FeatureUnavailable):
+        return str(error)
+    return '暂时无法读写图库，请检查存储空间和文件状态后重试。'
+
+
+class GalleryRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def handle(request):
+            try:
+                return await handler(request)
+            except (sqlite3.Error, search.FeatureUnavailable) as error:
+                raise HTTPException(503, failure_message(error)) from error
+
+        return handle
+
 
 def routes(lock):
-    router=APIRouter(prefix='/api/image-search')
+    router=APIRouter(prefix='/api/image-search',route_class=GalleryRoute)
 
     def idle():
         if lock.locked():raise HTTPException(429,'本机正在处理图片或训练，请稍后重试。')
+
+    class IndexResponse(StreamingResponse):
+        async def __call__(self, scope, receive, send):
+            # Own the slot before sending headers, even if the first send stalls.
+            idle()
+            async with lock:
+                await super().__call__(scope, receive, send)
 
     async def read(image):
         try:data=await image.read(search.MAX_IMAGE_BYTES+1)
@@ -62,27 +91,24 @@ def routes(lock):
 
     @router.post('/index')
     async def index(request:Request,source:str=Form(...)):
-        idle()
-        # The generator owns the CPU lock and releases it on disconnect/cancel.
         async def events():
-            if lock.locked():
-                yield json.dumps({'error':'本机正在处理其他任务，请稍后重试。'},ensure_ascii=False)+'\n';return
-            async with lock:
-                def line(value):return json.dumps(value,ensure_ascii=False)+'\n'
-                try:
-                    state=await run_in_threadpool(search.detail,source)
-                    if not 0<state['count']<=search.MAX_IMAGES:raise ValueError('请先添加图片；单个图库最多1000张。')
-                    total=state['count'];done=0
-                    yield line({'done':0,'total':total})
-                    for item in state['items']:
-                        if await request.is_disconnected():return
-                        await run_in_threadpool(search.index_item,source,item)
-                        done+=1;yield line({'done':done,'total':total})
-                    final=await run_in_threadpool(search.detail,source)
-                    if final['signature']!=state['signature']:raise ValueError('数据集已变化，请刷新后重新整理。')
-                    yield line({'complete':True,'source':source,'signature':final['signature'],'done':done,'total':total})
-                except ValueError as error:yield line({'error':str(error)})
-        return StreamingResponse(events(),media_type='application/x-ndjson',headers={'Cache-Control':'no-store'})
+            def line(value):return json.dumps(value,ensure_ascii=False)+'\n'
+            try:
+                state=await run_in_threadpool(search.detail,source)
+                if not 0<state['count']<=search.MAX_IMAGES:raise ValueError('请先添加图片；单个图库最多1000张。')
+                total=state['count'];done=0
+                yield line({'done':0,'total':total})
+                for item in state['items']:
+                    if await request.is_disconnected():return
+                    await run_in_threadpool(search.index_item,source,item)
+                    done+=1;yield line({'done':done,'total':total})
+                final=await run_in_threadpool(search.detail,source)
+                if final['signature']!=state['signature']:raise ValueError('数据集已变化，请刷新后重新整理。')
+                yield line({'complete':True,'source':source,'signature':final['signature'],'done':done,'total':total})
+            except ValueError as error:yield line({'error':str(error)})
+            except (sqlite3.Error, OSError, search.FeatureUnavailable) as error:
+                yield line({'error':failure_message(error)})
+        return IndexResponse(events(),media_type='application/x-ndjson',headers={'Cache-Control':'no-store'})
 
     @router.post('/search')
     async def query(source:str=Form(...),signature:str=Form(...),top_k:int=Form(5),image:UploadFile=File(...)):

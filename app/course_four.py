@@ -1,10 +1,10 @@
 """Lesson 4: frozen training snapshots, separate evaluation photos and explicit acceptance."""
 import hashlib
-import json
 import re
 import uuid
 from datetime import datetime, timezone
 from . import workshop as work, dataset_library as library, course_three as three
+from .workshop_storage import atomic_bytes, atomic_json, read_record
 
 NOTE_FIELDS = ['recommendation', 'evidence', 'mistakes', 'human_check', 'next_check']
 
@@ -15,19 +15,17 @@ def now(): return datetime.now(timezone.utc).isoformat(timespec='microseconds')
 def read(project_id):
     meta, root = three.project(project_id)
     path = root/'course-four.json'
-    data = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {
+    data = read_record(path) if path.is_file() else {
         'project_id': project_id, 'dataset_id': meta['dataset_id'], 'experiments': [], 'retired_hashes': []}
     data.setdefault('retired_hashes', [])
-    if data['dataset_id'] != meta['dataset_id']:
+    if data.get('project_id') != project_id or data.get('dataset_id') != meta['dataset_id']:
         raise ValueError('项目已更换数据源，不能混用旧的第4课记录。请另建项目继续。')
     return data, root
 
 
 def save(data, root):
     data['updated_at'] = now()
-    path = root/'course-four.tmp'
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
-    path.replace(root/'course-four.json')
+    atomic_json(root / 'course-four.json', data, indent=2)
 
 
 def experiment(data, experiment_id):
@@ -38,7 +36,7 @@ def experiment(data, experiment_id):
 
 def snapshot(dataset_id, revision):
     library.version_detail(dataset_id, revision)
-    return json.loads((work.WORK_ROOT/dataset_id/'versions'/f'v{revision}.json').read_text(encoding='utf-8'))
+    return read_record(work.WORK_ROOT/dataset_id/'versions'/f'v{revision}.json')
 
 
 def brief(model):
@@ -73,13 +71,13 @@ def create(project_id, model_id, name):
     return get(project_id)
 
 
-def image_path(project_id, experiment_id, pool, sample_id):
+def image_path(project_id, experiment_id, pool, sample_id, *, missing_ok=False):
     data, root = read(project_id); e = experiment(data, experiment_id)
     if pool not in ['probes','validation','test'] or not re.fullmatch('[a-f0-9]{12}',sample_id):
         raise ValueError('图片编号无效。')
     if not any(r['id']==sample_id for r in e[pool]): raise ValueError('找不到这张检查照片。')
     path = root/'course-four-photos'/experiment_id/f'{sample_id}.jpg'
-    if not path.is_file(): raise ValueError('照片已不存在。')
+    if not missing_ok and not path.is_file(): raise ValueError('照片已不存在。')
     return path
 
 
@@ -125,7 +123,7 @@ def add_photo(project_id, experiment_id, pool, content, truth, condition, guess=
     if pool=='probes':
         row.update(guess=guess,result=work.evaluate(e['baseline']['id'],content=jpeg,filename='probe.jpg'))
     folder=root/'course-four-photos'/experiment_id; folder.mkdir(parents=True,exist_ok=True)
-    path=folder/f'{sid}.jpg';path.write_bytes(jpeg);e[pool].append(row)
+    path=folder/f'{sid}.jpg';atomic_bytes(path,jpeg);e[pool].append(row)
     try: save(data,root)
     except Exception: path.unlink(missing_ok=True);raise
     return get(project_id)
@@ -134,7 +132,7 @@ def add_photo(project_id, experiment_id, pool, content, truth, condition, guess=
 def remove_photo(project_id, experiment_id, pool, sample_id):
     data,root=read(project_id);e=experiment(data,experiment_id)
     if pool not in ['validation','test'] or e['sealed']: raise ValueError('只能在固定数据前移除验证或测试照片。')
-    path=image_path(project_id,experiment_id,pool,sample_id)
+    path=image_path(project_id,experiment_id,pool,sample_id,missing_ok=True)
     row=next(r for r in e[pool] if r['id']==sample_id)
     data['retired_hashes']=sorted(set(data['retired_hashes'])|set(row['hashes']))
     e[pool]=[r for r in e[pool] if r['id']!=sample_id];save(data,root);path.unlink(missing_ok=True)
@@ -154,6 +152,9 @@ def seal(project_id,experiment_id):
     for pool in ['validation','test']:
         if any(sum(r['truth']==label for r in e[pool])<2 for label in e['labels']):
             raise ValueError('验证和独立测试两组数据都需要每类至少2张新照片，课堂建议每类5张以上。')
+        folder = root / 'course-four-photos' / experiment_id
+        if any(not (folder / f'{row["id"]}.jpg').is_file() for row in e[pool]):
+            raise ValueError('检查照片已缺失，请先移除缺失的记录并补拍新照片。')
     clean_overlap(data,e);e['sealed']=True;e['sealed_at']=now();save(data,root)
     return get(project_id)
 
@@ -171,10 +172,25 @@ def train(project_id,experiment_id,slot,epochs,progress=None):
     model.update(id=uuid.uuid4().hex[:12],project_id=project_id,dataset_id=data['dataset_id'],kind='image',labels=e['labels'],
                  revision=e['revision'],sample_count=len(rows),dataset_version={k:source[k] for k in ['dataset_id','revision','name','sample_count','classes']},
                  created_at=now(),lesson_four_experiment=experiment_id,lesson_four_slot=slot)
-    (root/f'model-{model["id"]}.json').write_text(json.dumps(model,ensure_ascii=False),encoding='utf-8')
     # Merge against fresh state: notes may have been read while the CPU worker ran.
-    data,root=read(project_id);e=experiment(data,experiment_id);e['candidates'][slot]=brief(model);save(data,root)
-    meta,_=three.project(project_id);meta.update(latest_model_id=model['id'],settings=settings,updated_at=now());work._save_project(meta)
+    data,root=read(project_id);e=experiment(data,experiment_id);e['candidates'][slot]=brief(model)
+    meta,_=three.project(project_id);meta.update(latest_model_id=model['id'],settings=settings,updated_at=now())
+    record = root / 'course-four.json'
+    previous = record.read_bytes()
+    path = root / f'model-{model["id"]}.json'
+    atomic_json(path, model)
+    try:
+        save(data, root)
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+    try:
+        work._save_project(meta)
+    except Exception:
+        # Restore the experiment before discarding the candidate it points at.
+        atomic_bytes(record, previous)
+        path.unlink(missing_ok=True)
+        raise
     return get(project_id)
 
 

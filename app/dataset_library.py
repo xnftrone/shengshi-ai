@@ -7,6 +7,7 @@ import uuid
 from datetime import datetime, timezone
 
 from . import workshop as work
+from .workshop_storage import atomic_bytes, atomic_json, read_record
 
 
 def source(dataset_id):
@@ -15,7 +16,7 @@ def source(dataset_id):
     path = work.WORK_ROOT / dataset_id
     if not (path / 'dataset.json').is_file() or path.is_symlink():
         raise ValueError('找不到这个数据集。')
-    return json.loads((path / 'dataset.json').read_text(encoding='utf-8'))
+    return work._read_metadata(path / 'dataset.json')
 
 
 def references(dataset_id):
@@ -53,7 +54,11 @@ def detail(dataset_id):
     result['references'] = references(dataset_id)
     result['versions'] = []
     for path in (work.WORK_ROOT / dataset_id / 'versions').glob('v*.json'):
-        snapshot = json.loads(path.read_text(encoding='utf-8'))
+        try:
+            snapshot = _read_snapshot(path, dataset_id)
+        except ValueError:
+            # A damaged historical version must not block the live dataset.
+            continue
         result['versions'].append({key: snapshot[key] for key in ['revision', 'name', 'kind', 'sample_count', 'classes', 'created_at']})
     result['versions'].sort(key=lambda v: v['revision'], reverse=True)
     course_path = work.WORK_ROOT / dataset_id / 'course-lesson-two.json'
@@ -96,15 +101,59 @@ def bind_project(project_id, dataset_id):
 
 
 def remove(dataset_id):
-    source(dataset_id)
+    meta = source(dataset_id)
     used = references(dataset_id)
     if used:
         raise ValueError('数据集仍被这些项目或其训练历史引用：' + '、'.join(item['name'] for item in used) + '。请先处理关联项目；保留训练历史的项目需要先删除，才能删除其数据集。')
+    # Browsing skips unreadable projects and models. Before deleting a dataset,
+    # verify the on-disk links too, including the implicit legacy project.
+    projects = work.WORK_ROOT / 'projects'
+    if not meta.get('library_only') and not (projects / dataset_id / 'project.json').is_file():
+        raise ValueError('请先处理关联的训练项目。')
+    for path in projects.glob('*/project.json'):
+        project = work._read_metadata(path)
+        if not project.get('deleted') and project['dataset_id'] == dataset_id:
+            raise ValueError('数据集仍被训练项目引用，请先检查关联项目。')
+    for root in (projects, work.WORK_ROOT):
+        for path in root.glob('*/model-*.json'):
+            if work._read_model(path).get('dataset_id') == dataset_id:
+                raise ValueError('数据集仍被训练历史引用，请先检查关联项目。')
     target = (work.WORK_ROOT / dataset_id).resolve()
     if target.parent != work.WORK_ROOT.resolve():
         raise ValueError('数据集路径无效。')
     shutil.rmtree(target)
     return {'deleted': dataset_id}
+
+
+def _read_snapshot(path, dataset_id):
+    snapshot = read_record(path)
+    suffixes = {'image': '.jpg', 'detection': '.jpg', 'sentiment': '.txt', 'voice': '.wav'}
+    try:
+        kind = snapshot['kind']
+        suffix = suffixes[kind]
+        groups = snapshot['classes']
+        rows = snapshot['samples']
+        labels = {group['label'] for group in groups}
+        if (snapshot['dataset_id'] != dataset_id or type(snapshot['revision']) is not int
+                or path.name != f'v{snapshot["revision"]}.json'
+                or not isinstance(snapshot['name'], str) or not isinstance(snapshot['created_at'], str)
+                or not isinstance(groups, list) or not isinstance(rows, list) or snapshot['sample_count'] != len(rows)
+                or any(not isinstance(row['id'], str) or not re.fullmatch('[a-f0-9]{64}', row['sha256'])
+                       or row['suffix'] != suffix or (kind != 'detection' and row['label'] not in labels) for row in rows)):
+            raise ValueError()
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError('这个版本的样本快照不完整，请检查版本文件。') from exc
+    return snapshot
+
+
+def _blob_data(path):
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise ValueError('无法读取这个版本的样本文件。') from exc
+    if hashlib.sha256(data).hexdigest() != path.name:
+        raise ValueError('这个版本的样本文件已损坏。')
+    return data
 
 
 def save_version(dataset_id):
@@ -115,7 +164,7 @@ def save_version(dataset_id):
     versions.mkdir(exist_ok=True)
     target = versions / f'v{revision}.json'
     if target.is_file():
-        snapshot = json.loads(target.read_text(encoding='utf-8'))
+        snapshot = _read_snapshot(target, dataset_id)
     else:
         blobs = root / 'blobs'
         blobs.mkdir(exist_ok=True)
@@ -129,8 +178,8 @@ def save_version(dataset_id):
                 data = path.read_bytes()
                 digest = hashlib.sha256(data).hexdigest()
                 blob = blobs / digest
-                if not blob.is_file():
-                    blob.write_bytes(data)
+                if not blob.is_file() or blob.read_bytes() != data:
+                    atomic_bytes(blob, data)
                 row = {'id': sample['id'], 'label': group['label'], 'sha256': digest, 'suffix': path.suffix}
                 if meta['kind'] == 'detection':
                     row.update({key:sample[key] for key in ['name','width','height','status','boxes','annotation_revision']})
@@ -138,20 +187,22 @@ def save_version(dataset_id):
         snapshot = {'dataset_id': dataset_id, 'revision': revision, 'name': meta['name'], 'kind': meta['kind'],
                     'sample_count': len(rows), 'classes': [{**{k:g[k] for k in ['id','label','color']},'count':sum(box['class_id']==g['id'] for row in rows for box in row['boxes'])} for g in groups] if meta['kind']=='detection' else [{'label': g['label'], 'count': len(g['samples'])} for g in groups],
                     'samples': rows, 'created_at': datetime.now(timezone.utc).isoformat(timespec='microseconds')}
-        temporary = target.with_suffix('.tmp')
-        temporary.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding='utf-8')
-        temporary.replace(target)
+        atomic_json(target, snapshot, indent=2)
     return {key: snapshot[key] for key in ['dataset_id', 'revision', 'name', 'sample_count', 'classes']}
 
 
-def version_detail(dataset_id, revision):
+def _version(dataset_id, revision):
     source(dataset_id)
     if revision < 0:
         raise ValueError('数据版本无效。')
     path = work.WORK_ROOT / dataset_id / 'versions' / f'v{revision}.json'
     if not path.is_file():
         raise ValueError('这个版本没有保存样本快照。旧版训练仍可查看记录和模型。')
-    snapshot = json.loads(path.read_text(encoding='utf-8'))
+    return _read_snapshot(path, dataset_id)
+
+
+def version_detail(dataset_id, revision):
+    snapshot = _version(dataset_id, revision)
     if snapshot['kind'] == 'detection':
         images = [{**row,'url':f'/api/datasets/{dataset_id}/versions/{revision}/samples/{row["id"]}'} for row in snapshot['samples']]
         return {'dataset':{**snapshot,'id':dataset_id,'detection_classes':snapshot['classes']},
@@ -160,7 +211,7 @@ def version_detail(dataset_id, revision):
     for item in snapshot['samples']:
         sample = {'id': item['id'], 'label': item['label']}
         if snapshot['kind'] == 'sentiment':
-            sample['text'] = (work.WORK_ROOT / dataset_id / 'blobs' / item['sha256']).read_text(encoding='utf-8')
+            sample['text'] = _blob_data(work.WORK_ROOT / dataset_id / 'blobs' / item['sha256']).decode('utf-8')
         else:
             sample['url'] = f'/api/datasets/{dataset_id}/versions/{revision}/samples/{item["id"]}'
         groups[item['label']]['samples'].append(sample)
@@ -168,10 +219,10 @@ def version_detail(dataset_id, revision):
 
 
 def version_sample(dataset_id, revision, sample_id):
-    version_detail(dataset_id, revision)
-    path = work.WORK_ROOT / dataset_id / 'versions' / f'v{revision}.json'
-    snapshot = json.loads(path.read_text(encoding='utf-8'))
+    snapshot = _version(dataset_id, revision)
     item = next((row for row in snapshot['samples'] if row['id'] == sample_id), None)
     if not item:
         raise ValueError('找不到这个版本的样本。')
-    return work.WORK_ROOT / dataset_id / 'blobs' / item['sha256'], item['suffix']
+    blob = work.WORK_ROOT / dataset_id / 'blobs' / item['sha256']
+    _blob_data(blob)
+    return blob, item['suffix']

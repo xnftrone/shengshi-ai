@@ -1,10 +1,11 @@
 """Canonical detection images, reviewed annotations, and stable class identities."""
 import io
-import json
 import math
 import re
 import uuid
 from PIL import Image, ImageOps
+
+from .workshop_storage import atomic_bytes, atomic_json, read_record, staged_removal
 
 COLORS = ['#8b5cf6', '#16a085', '#e87b34', '#d74b79', '#3689d6', '#879c25', '#a05cb0', '#bf742e']
 
@@ -19,9 +20,7 @@ def root_meta(dataset_id):
 
 
 def atomic(path, value):
-    temporary = path.with_suffix('.tmp')
-    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding='utf-8')
-    temporary.replace(path)
+    atomic_json(path, value, indent=2)
 
 
 def image_path(dataset_id, sample_id):
@@ -36,7 +35,12 @@ def image_path(dataset_id, sample_id):
 
 def annotation(dataset_id, sample_id):
     path = image_path(dataset_id, sample_id).with_suffix('.json')
-    return json.loads(path.read_text(encoding='utf-8'))
+    row = read_record(path)
+    if (row.get('status') not in ('unlabeled', 'labeled', 'empty')
+            or not isinstance(row.get('boxes'), list) or type(row.get('annotation_revision')) is not int
+            or not {'name', 'width', 'height'} <= row.keys()):
+        raise ValueError('图片标注不完整，请检查数据文件。')
+    return row
 
 
 def detail(dataset_id):
@@ -64,10 +68,20 @@ def add_image(dataset_id, content, filename):
     sample_id = uuid.uuid4().hex[:10]
     directory = root / 'samples' / 'images'
     directory.mkdir(exist_ok=True)
-    image.save(directory / f'{sample_id}.jpg', quality=92)
-    atomic(directory / f'{sample_id}.json', {'name': str(filename or '图片').replace('\\', '/').split('/')[-1][:120],
+    photo = directory / f'{sample_id}.jpg'
+    sidecar = photo.with_suffix('.json')
+    encoded = io.BytesIO()
+    image.save(encoded, format='JPEG', quality=92)
+    # Readers enumerate JPEGs, so publish the annotation first.
+    atomic(sidecar, {'name': str(filename or '图片').replace('\\', '/').split('/')[-1][:120],
            'width': image.width, 'height': image.height, 'status': 'unlabeled', 'boxes': [], 'annotation_revision': 0})
-    work._touch(dataset_id, canonical=True)
+    try:
+        atomic_bytes(photo, encoded.getvalue())
+        work._touch(dataset_id, canonical=True)
+    except Exception:
+        photo.unlink(missing_ok=True)
+        sidecar.unlink(missing_ok=True)
+        raise
     return {'dataset_id': dataset_id, 'sample_id': sample_id}
 
 
@@ -97,8 +111,13 @@ def save_annotation(dataset_id, sample_id, boxes, status, expected_revision):
     if status == 'empty' and cleaned:
         raise ValueError('确认无目标前，请先移除所有目标框。')
     updated = {**previous, 'boxes': cleaned, 'status': status, 'annotation_revision': previous['annotation_revision'] + 1}
-    atomic(image_path(dataset_id,sample_id).with_suffix('.json'), updated)
-    work._touch(dataset_id, canonical=True)
+    sidecar = image_path(dataset_id, sample_id).with_suffix('.json')
+    atomic(sidecar, updated)
+    try:
+        work._touch(dataset_id, canonical=True)
+    except Exception:
+        atomic(sidecar, previous)
+        raise
     return updated
 
 
@@ -126,13 +145,13 @@ def update_class(dataset_id, label, previous='', remove=False):
         index = meta.get('next_class_id',0)
         classes.append({'id':index,'label':label,'color':COLORS[index % len(COLORS)]})
         meta['next_class_id'] = index + 1
-    work._save_meta(meta); work._touch(dataset_id,canonical=True)
+    work._commit_revision(meta)
     return detail(dataset_id)
 
 
 def remove_image(dataset_id,sample_id):
     from . import workshop as work
     path = image_path(dataset_id,sample_id)
-    path.with_suffix('.json').unlink(); path.unlink()
-    work._touch(dataset_id,canonical=True)
+    with staged_removal(path, path.with_suffix('.json')):
+        work._touch(dataset_id, canonical=True)
     return {'removed':sample_id}

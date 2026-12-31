@@ -14,9 +14,15 @@ from datetime import datetime, timezone
 import numpy as np
 
 from . import workshop
+from .workshop_storage import atomic_json, read_record
 
 LOCK = threading.RLock()
 MAX_ROWS, MAX_COLS, MAX_FILE = 5000, 40, 5 * 1024 * 1024
+RECORD_FIELDS = {
+    'datasets': {'name': str, 'revision': int, 'row_count': int, 'versions': list},
+    'projects': {'name': str, 'dataset_id': str},
+    'models': {'dataset_id': str, 'project_id': str, 'revision': int, 'preprocessor': list},
+}
 
 
 def root():
@@ -48,28 +54,43 @@ def exists(kind, key):
 
 
 def read(kind, key):
-    try:
-        return json.loads((path(kind, key) / 'meta.json').read_text(encoding='utf-8'))
-    except FileNotFoundError:
-        raise ValueError('找不到这份表格记录。') from None
+    target = path(kind, key) / 'meta.json'
+    if not target.is_file():
+        raise ValueError('找不到这份表格记录。')
+    value = read_record(target)
+    if (value.get('id') != key or not isinstance(value.get('created_at'), str)
+            or not isinstance(value.get('updated_at', ''), str)
+            or any(type(value.get(field)) is not expected for field, expected in RECORD_FIELDS[kind].items())
+            or (kind == 'models' and not all(isinstance(field, dict) for field in value['preprocessor']))):
+        raise ValueError('这份表格记录不完整，请检查数据文件。')
+    return value
 
 
 def write(kind, value):
     folder = path(kind, value['id'])
     folder.mkdir(parents=True, exist_ok=True)
-    target = folder / 'meta.json'
-    temp = target.with_suffix('.tmp')
-    temp.write_text(json.dumps(value, ensure_ascii=False, allow_nan=False), encoding='utf-8')
-    temp.replace(target)
+    atomic_json(folder / 'meta.json', value)
 
 
-def listing(kind):
-    return [read(kind, p.parent.name) for p in (root() / kind).glob('*/meta.json')]
+def listing(kind, strict=False):
+    records = []
+    for item in (root() / kind).glob('*/meta.json'):
+        try:
+            records.append(read(kind, item.parent.name))
+        except ValueError as exc:
+            # Listing can omit a broken record, deletion must prove it is unused.
+            if strict:
+                raise ValueError('无法确认项目和训练历史的引用，请检查表格记录后再删除。') from exc
+    return records
 
 
-def references(key):
+def references(key, strict=False):
+    projects = listing('projects', strict)
+    historical = {m['project_id'] for m in listing('models', strict) if m['dataset_id'] == key}
+    if strict and historical.difference(p['id'] for p in projects):
+        raise ValueError('数据集仍被训练历史引用，请检查关联项目。')
     return [{'id': p['id'], 'name': p['name'], 'current': p.get('dataset_id') == key}
-            for p in listing('projects') if p.get('dataset_id') == key or any(m['dataset_id'] == key for m in models(p['id']))]
+            for p in projects if p['dataset_id'] == key or p['id'] in historical]
 
 
 def datasets():
@@ -177,10 +198,19 @@ def describe(table):
 def table_data(key, revision=None):
     meta = read('datasets', key)
     rev = meta['revision'] if revision is None else int(revision)
-    try:
-        return json.loads((path('datasets', key) / f'v{rev}.json').read_text(encoding='utf-8'))
-    except FileNotFoundError:
-        raise ValueError('这份数据集还没有表格，请先上传或选择课堂示例。') from None
+    if rev == 0 and revision is None:
+        raise ValueError('这份数据集还没有表格，请先上传或选择课堂示例。')
+    # Metadata is the commit point. An interrupted import can leave a newer file.
+    if not 1 <= rev <= meta['revision']:
+        raise ValueError('找不到这个表格版本。')
+    table = read_record(path('datasets', key) / f'v{rev}.json')
+    columns, rows = table.get('columns'), table.get('rows')
+    if (not isinstance(columns, list) or not columns or not all(isinstance(c, str) for c in columns)
+            or not isinstance(rows, list) or not rows
+            or any(not isinstance(r, list) or len(r) != len(columns) for r in rows)
+            or any(v is not None and not isinstance(v, str) for r in rows for v in r)):
+        raise ValueError('表格数据不完整，请检查版本文件。')
+    return table
 
 
 def save_table(key, table, filename='表格'):
@@ -188,20 +218,26 @@ def save_table(key, table, filename='表格'):
         meta = read('datasets', key)
         revision = meta['revision'] + 1
         payload = clean_table(table['columns'], table['rows'])
-        (path('datasets', key) / f'v{revision}.json').write_text(json.dumps(payload, ensure_ascii=False), encoding='utf-8')
         meta.update(revision=revision, row_count=len(payload['rows']), columns=payload['columns'], updated_at=now(), filename=filename[:120])
         meta['versions'].append({'revision': revision, 'row_count': meta['row_count'], 'created_at': now()})
-        write('datasets', meta)
+        target = path('datasets', key) / f'v{revision}.json'
+        atomic_json(target, payload)
+        try:
+            write('datasets', meta)
+        except Exception:
+            target.unlink(missing_ok=True)
+            raise
         return dataset_detail(key)
 
 
 def dataset_detail(key, revision=None):
     meta = read('datasets', key)
-    if not meta['revision']:
+    rev = meta['revision'] if revision is None else revision
+    if not rev and revision is None:
         table = {'columns': [], 'rows': []}
     else:
-        table = table_data(key, revision)
-    return {'dataset': {**meta, 'revision': revision if revision is not None else meta['revision']}, 'classes': [],
+        table = table_data(key, rev)
+    return {'dataset': {**meta, 'revision': rev, 'columns': table['columns'], 'row_count': len(table['rows'])}, 'classes': [],
             'table': {**table, 'rows': table['rows'][:100], 'total': len(table['rows']), 'fields': describe(table)},
             'read_only': revision is not None, 'references': references(key), 'versions': meta['versions']}
 
@@ -217,11 +253,11 @@ def rename(kind, key, title):
 def remove(kind, key):
     with LOCK:
         read(kind, key)
-        if kind == 'datasets' and references(key):
+        if kind == 'datasets' and references(key, strict=True):
             raise ValueError('数据集仍被项目或训练历史引用，请先删除关联项目。')
         targets = [path(kind, key)]
         if kind == 'projects':
-            targets += [path('models', m['id']) for m in models(key)]
+            targets += [path('models', m['id']) for m in models(key, strict=True)]
         for target in targets:
             resolved = target.resolve()
             if resolved.parent != (root() / ('models' if target.parent.name == 'models' else kind)).resolve() or target.is_symlink():
@@ -237,8 +273,8 @@ def create_project(dataset_id, title):
     return project_detail(project['id'])
 
 
-def models(project_id):
-    return sorted([m for m in listing('models') if m['project_id'] == project_id], key=lambda m: m['created_at'], reverse=True)
+def models(project_id, strict=False):
+    return sorted([m for m in listing('models', strict) if m['project_id'] == project_id], key=lambda m: m['created_at'], reverse=True)
 
 
 def public_model(m):
@@ -257,8 +293,14 @@ def project_detail(key):
 
 
 def projects():
-    return [{**project_detail(p['id'])['dataset'], 'latest_model': project_detail(p['id'])['latest_model'],
-             'model_current': project_detail(p['id'])['model_current']} for p in listing('projects')]
+    result = []
+    for project in listing('projects'):
+        try:
+            detail = project_detail(project['id'])
+        except ValueError:
+            continue  # Missing or damaged source dataset.
+        result.append({**detail['dataset'], 'latest_model': detail['latest_model'], 'model_current': detail['model_current']})
+    return result
 
 
 def example(task):

@@ -4,11 +4,11 @@ Written reflections stay in page memory. Only explicitly created model runs,
 photos, predictions and their provenance are persisted beside the project.
 """
 import hashlib
-import json
 import re
 import uuid
 from datetime import datetime, timezone
 from . import workshop as work, course_three as three, course_four as four
+from .workshop_storage import atomic_bytes, atomic_json, read_record
 
 
 def now():
@@ -18,17 +18,15 @@ def now():
 def read(project_id):
     meta, root = three.project(project_id)
     path = root / 'course-twelve.json'
-    data = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {
+    data = read_record(path) if path.is_file() else {
         'project_id': project_id, 'dataset_id': meta['dataset_id'], 'runs': [], 'retired_hashes': []}
-    if data['dataset_id'] != meta['dataset_id']:
+    if data.get('project_id') != project_id or data.get('dataset_id') != meta['dataset_id']:
         raise ValueError('项目已更换数据源，请另建项目，避免混用旧验收证据。')
     return data, root
 
 
 def save(data, root):
-    path = root / 'course-twelve.tmp'
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
-    path.replace(root / 'course-twelve.json')
+    atomic_json(root / 'course-twelve.json', data, indent=2)
 
 
 def run_for(data, run_id):
@@ -93,7 +91,7 @@ def evidence_hashes(data):
     hashes = set()
     roots = [work.WORK_ROOT / data['dataset_id']]
     for path in (work.WORK_ROOT / 'projects').glob('*/project.json'):
-        meta = json.loads(path.read_text(encoding='utf-8'))
+        meta = read_record(path)
         if meta.get('dataset_id') == data['dataset_id']:
             roots.append(path.parent)
     for root in set(roots):
@@ -101,7 +99,7 @@ def evidence_hashes(data):
             path = root / f'course-{lesson}.json'
             if not path.is_file():
                 continue
-            item = json.loads(path.read_text(encoding='utf-8'))
+            item = read_record(path)
             if item.get('dataset_id') != data['dataset_id']:
                 continue
             hashes.update(item.get('retired_hashes', []))
@@ -121,19 +119,19 @@ def training_hashes(data):
     # training versions and data shared by sibling projects.
     hashes = set()
     for path in (work.WORK_ROOT / data['dataset_id'] / 'versions').glob('v*.json'):
-        hashes.update(r['sha256'] for r in json.loads(path.read_text(encoding='utf-8'))['samples'])
+        hashes.update(r['sha256'] for r in read_record(path)['samples'])
     for group in work.dataset_samples(data['dataset_id'], canonical=True)['classes']:
         for row in group['samples']:
             hashes.add(hashlib.sha256(work.sample_path(data['dataset_id'], row['id'], canonical=True).read_bytes()).hexdigest())
     return hashes
 
 
-def photo_path(project_id, run_id, sample_id):
+def photo_path(project_id, run_id, sample_id, *, missing_ok=False):
     data, root = read(project_id); run = run_for(data, run_id)
     if not re.fullmatch('[a-f0-9]{12}', sample_id) or not any(r['id'] == sample_id for r in run['photos'] + run['outside']):
         raise ValueError('找不到这张验收照片。')
     path = root / 'course-twelve-photos' / run_id / f'{sample_id}.jpg'
-    if not path.is_file():
+    if not missing_ok and not path.is_file():
         raise ValueError('验收照片已不存在。')
     return path
 
@@ -164,7 +162,7 @@ def add_photo(project_id, run_id, content, pool, truth, condition, guess):
            'hashes': sorted(hashes), 'created_at': now(), 'result': None,
            'url': f'/api/workshop/datasets/{project_id}/lesson-twelve/runs/{run_id}/photos/{sid}'}
     folder = root / 'course-twelve-photos' / run_id; folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f'{sid}.jpg'; path.write_bytes(jpeg); run[pool].append(row)
+    path = folder / f'{sid}.jpg'; atomic_bytes(path, jpeg); run[pool].append(row)
     try:
         save(data, root)
     except Exception:
@@ -180,7 +178,7 @@ def remove_photo(project_id, run_id, sample_id):
     row = next((r for r in run['photos'] if r['id'] == sample_id), None)
     if not row:
         raise ValueError('只能在验收前移除已知类别照片。')
-    path = photo_path(project_id, run_id, sample_id)
+    path = photo_path(project_id, run_id, sample_id, missing_ok=True)
     data['retired_hashes'] = sorted(set(data['retired_hashes']) | set(row['hashes']))
     run['photos'].remove(row); save(data, root); path.unlink(missing_ok=True)
     return get(project_id)
@@ -197,11 +195,13 @@ def test(project_id, run_id):
     training = training_hashes(data)
     if any(training.intersection(row['hashes']) for row in run['photos']):
         raise ValueError('某张验收照片已加入训练数据，请另开一轮，用新照片验收。')
+    # Missing files can be replaced only before sealing. No scores exist yet.
+    paths = [photo_path(project_id, run_id, photo['id']) for photo in run['photos']]
     # Seal before inference: a failed request cannot reveal scores then permit edits.
     run['sealed'] = True; save(data, root)
     rows = []
-    for photo in run['photos']:
-        prediction = work.evaluate(run['model']['id'], content=photo_path(project_id, run_id, photo['id']).read_bytes(), filename='acceptance.jpg')
+    for photo, path in zip(run['photos'], paths):
+        prediction = work.evaluate(run['model']['id'], content=path.read_bytes(), filename='acceptance.jpg')
         rows.append({'id': photo['id'], 'truth': photo['truth'], 'prediction': prediction,
                      'correct': prediction['label'] == photo['truth']})
     correct = sum(row['correct'] for row in rows)

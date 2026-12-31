@@ -91,7 +91,8 @@ def embedding(content):
     if not model.is_ready(stream):raise ValueError('没有提取到足够的讲话，请重新录制。')
     vector=np.asarray(model.compute(stream),dtype=np.float32)
     norm=float(np.linalg.norm(vector))
-    if not np.isfinite(vector).all() or norm<1e-6:raise ValueError('声纹提取未完成，请重新录制。')
+    if vector.ndim!=1 or not np.isfinite(norm) or norm<1e-6:
+        raise ValueError('声纹提取未完成，请重新录制。')
     return vector/norm,{'duration':round(len(samples)/16000,2),'speech_duration':round(len(speech)/16000,2),
                         'elapsed_ms':round((time.perf_counter()-started)*1000)}
 

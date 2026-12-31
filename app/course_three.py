@@ -1,13 +1,13 @@
 """Persistent lesson-three evidence beside a real workshop project, never in release assets."""
 import hashlib
 import io
-import json
 import re
 import uuid
 from datetime import datetime, timezone
 from PIL import Image, ImageOps, UnidentifiedImageError
 from . import workshop as work
 from . import dataset_library as library
+from .workshop_storage import atomic_bytes, atomic_json, read_record
 
 FIELDS = ['discovery', 'reason', 'change', 'observation', 'next_check']
 
@@ -20,18 +20,16 @@ def project(project_id):
 def read(project_id):
     meta, root = project(project_id)
     path = root / 'course-three.json'
-    data = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {
+    data = read_record(path) if path.is_file() else {
         'project_id': project_id, 'dataset_id': meta['dataset_id'], 'model_a': '', 'model_b': '',
         'trials': [], 'growth': {key: '' for key in FIELDS}, 'supplements': []}
-    if data['dataset_id'] != meta['dataset_id']:
+    if data.get('project_id') != project_id or data.get('dataset_id') != meta['dataset_id']:
         raise ValueError('这个项目已更换数据源，原课程证据不能混用。请创建一个引用当前数据的新课程项目。')
     return data, root
 
 def save(data, root):
     data['updated_at'] = datetime.now(timezone.utc).isoformat(timespec='seconds')
-    temporary = root / 'course-three.tmp'
-    temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
-    temporary.replace(root / 'course-three.json')
+    atomic_json(root / 'course-three.json', data, indent=2)
 
 def create(dataset_id, name):
     if library.source(dataset_id)['kind'] != 'image':
@@ -64,14 +62,13 @@ def pin(project_id, slot, model_id):
     model = model_for(project_id, model_id)
     if slot == 'model_a' and data['model_b'] == model_id:
         raise ValueError('方案A与方案B应来自两次不同的训练。')
-    if slot == 'model_b':
-        if not data['model_a'] or data['model_a'] == model_id:
-            raise ValueError('先保存方案A，再选择另一次训练的模型作为方案B。')
-        first = model_for(project_id, data['model_a'])
-        if set(first['labels']) != set(model['labels']):
-            raise ValueError('两个方案的类别不同，不能直接比较。请使用相同类别重新训练。')
+    if slot == 'model_b' and (not data['model_a'] or data['model_a'] == model_id):
+        raise ValueError('先保存方案A，再选择另一次训练的模型作为方案B。')
     if slot == 'model_a' and data['model_a'] and data['model_a'] != model_id and data['trials']:
         raise ValueError('已有试用记录，方案A已固定。请保留原模型，或另建一个课程项目。')
+    other = data['model_b' if slot == 'model_a' else 'model_a']
+    if other and set(model_for(project_id, other)['labels']) != set(model['labels']):
+        raise ValueError('两个方案的类别不同，不能直接比较。请使用相同类别重新训练。')
     data[slot] = model_id; save(data, root)
     return data
 
@@ -101,7 +98,7 @@ def image(content):
 
 def training_overlap(model, hashes):
     library.version_detail(model['dataset_id'], model['revision'])
-    snapshot = json.loads((work.WORK_ROOT / model['dataset_id'] / 'versions' / f'v{model["revision"]}.json').read_text(encoding='utf-8'))
+    snapshot = read_record(work.WORK_ROOT / model['dataset_id'] / 'versions' / f'v{model["revision"]}.json')
     return any(row['sha256'] in hashes for row in snapshot['samples'])
 
 def trial(project_id, content, truth, outside, guess, condition):
@@ -121,7 +118,7 @@ def trial(project_id, content, truth, outside, guess, condition):
     result = work.evaluate(model['id'], content=jpeg, filename='trial.jpg')
     trial_id = uuid.uuid4().hex[:12]
     folder = root / 'course-three-trials'; folder.mkdir(exist_ok=True)
-    target = folder / f'{trial_id}.jpg'; target.write_bytes(jpeg)
+    target = folder / f'{trial_id}.jpg'; atomic_bytes(target, jpeg)
     row = {'id': trial_id, 'truth': truth if not outside else '', 'outside': outside, 'guess': guess,
            'condition': condition.strip(), 'hashes': sorted(hashes), 'model_a': model['id'],
            'results': {model['id']: result}, 'created_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),

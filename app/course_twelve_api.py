@@ -1,7 +1,7 @@
 """Explicit local classroom actions, serialized with workshop inference."""
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
-from starlette.concurrency import run_in_threadpool
+from .backend_tasks import run_in_threadpool
 from . import course_twelve as lesson
 
 

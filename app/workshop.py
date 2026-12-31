@@ -1,5 +1,4 @@
 """Local, classroom-sized model training utilities for the workshop."""
-import json
 import io
 import re
 import uuid
@@ -14,6 +13,7 @@ from PIL import Image
 
 from .catalog import ROOT
 from .workshop_audio import audio_feature
+from .workshop_storage import atomic_json, read_record, staged_removal
 from . import workshop_learning as learning
 
 # A copied portable application must never carry classroom business records.
@@ -29,12 +29,23 @@ def _safe(value, default='未命名'):
     return value or default
 
 
+def _read_metadata(path):
+    value = read_record(path)
+    if (value.get('id') != path.parent.name or not isinstance(value.get('name'), str)
+            or value.get('kind') not in ('image', 'sentiment', 'voice', 'detection')
+            or type(value.get('revision', 0)) is not int
+            or not isinstance(value.get('updated_at', value.get('created_at', '')), str)
+            or (path.name == 'project.json' and not isinstance(value.get('dataset_id'), str))):
+        raise ValueError('数据集或训练项目记录不完整，请检查数据文件。')
+    return value
+
+
 def _dataset_path(dataset_id, resolve=True):
     if not re.fullmatch(r'[a-f0-9]{12}', dataset_id):
         raise ValueError('数据集编号无效。')
     reference = WORK_ROOT / 'projects' / dataset_id / 'project.json'
     if resolve and reference.is_file():
-        project = json.loads(reference.read_text(encoding='utf-8'))
+        project = _read_metadata(reference)
         if project.get('deleted'):
             raise ValueError('这个训练项目已删除。')
         dataset_id = project['dataset_id']
@@ -48,21 +59,19 @@ def _dataset_path(dataset_id, resolve=True):
 
 def _meta(dataset_id, canonical=False):
     path = _dataset_path(dataset_id, resolve=not canonical) / 'dataset.json'
-    return json.loads(path.read_text(encoding='utf-8'))
+    return _read_metadata(path)
 
 
 def _save_meta(meta):
     target = _dataset_path(meta['id'], resolve=False) / 'dataset.json'
-    temporary = target.with_suffix('.tmp')
-    temporary.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding='utf-8')
-    temporary.replace(target)
+    atomic_json(target, meta, indent=2)
 
 
 def _project(dataset_id):
     _dataset_path(dataset_id)
     reference = WORK_ROOT / 'projects' / dataset_id / 'project.json'
     if reference.is_file():
-        project = json.loads(reference.read_text(encoding='utf-8'))
+        project = _read_metadata(reference)
         if project.get('deleted'):
             raise ValueError('这个训练项目已删除。')
         return project, reference.parent
@@ -78,17 +87,29 @@ def _save_project(project):
         project = {**project, 'legacy': False}
     path = WORK_ROOT / 'projects' / project['id']
     path.mkdir(parents=True, exist_ok=True)
-    target = path / 'project.json'
-    temporary = target.with_suffix('.tmp')
-    temporary.write_text(json.dumps(project, ensure_ascii=False, indent=2), encoding='utf-8')
-    temporary.replace(target)
+    atomic_json(path / 'project.json', project, indent=2)
 
 
-def _touch(dataset_id, canonical=False):
-    meta = _meta(dataset_id, canonical)
+def _commit_revision(meta):
     meta['revision'] = meta.get('revision', 0) + 1
     meta['updated_at'] = datetime.now(timezone.utc).isoformat(timespec='seconds')
     _save_meta(meta)
+
+
+def _touch(dataset_id, canonical=False):
+    _commit_revision(_meta(dataset_id, canonical))
+
+
+def _read_model(path):
+    model = read_record(path)
+    # A detector resume record can identify the model by algorithm alone.
+    if model.get('algorithm') == 'yolo11n-detection-v2':
+        model.setdefault('kind', 'detection')
+    if (model.get('id') != path.stem.removeprefix('model-')
+            or model.get('kind') not in ('image', 'sentiment', 'voice', 'detection')
+            or not isinstance(model.get('created_at', ''), str)):
+        raise ValueError('模型记录不完整，请检查数据文件。')
+    return model
 
 
 def _summary(model):
@@ -111,7 +132,7 @@ def project_detail(dataset_id):
         paths.extend((WORK_ROOT / dataset_id).glob('model-*.json'))
     for path in paths:
         try:
-            model = json.loads(path.read_text(encoding='utf-8'))
+            model = _read_model(path)
             model.setdefault('created_at', datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat())
             history.append(_summary(model))
         except (ValueError, OSError):
@@ -143,7 +164,7 @@ def delete_project(dataset_id):
     model_ids = {path.stem.removeprefix('model-') for path in models}
     for path in WORK_ROOT.glob('share-*.json'):
         try:
-            if json.loads(path.read_text(encoding='utf-8')).get('model_id') in model_ids:
+            if read_record(path).get('model_id') in model_ids:
                 path.unlink()
         except (OSError, ValueError):
             continue
@@ -175,7 +196,7 @@ def list_datasets():
                 meta['latest_model'] = detail['latest_model']
                 meta['model_current'] = detail['model_current']
                 result.append(meta)
-            except (OSError, ValueError, json.JSONDecodeError):
+            except (OSError, ValueError):
                 continue
     return sorted(result, key=lambda item: item.get('updated_at', item.get('created_at', '')), reverse=True)
 
@@ -192,7 +213,7 @@ def create_dataset(name, kind, library_only=False):
     meta = {'id': dataset_id, 'name': name, 'kind': kind, 'revision': 0, 'created_at': datetime.now(timezone.utc).isoformat(timespec='seconds')}
     if library_only:
         meta['library_only'] = True
-    (path / 'dataset.json').write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding='utf-8')
+    _save_meta(meta)
     return {**meta, 'sample_count': 0}
 
 
@@ -207,6 +228,20 @@ def add_sample(dataset_id, label, text='', filename='', content=b'', canonical=F
     if not text and not content:
         raise ValueError('样本内容不能为空。')
     sample_id = uuid.uuid4().hex[:10]
+    directory = WORK_ROOT / meta['id'] / 'samples' / label
+    new_class = not directory.exists()
+    try:
+        return _add_sample(dataset_id, canonical, meta, label, sample_id, text, content)
+    except Exception:
+        # A failed revision must not expose a new sample or an empty class.
+        suffix = {'image': '.jpg', 'voice': '.wav', 'sentiment': '.txt'}[meta['kind']]
+        (directory / (sample_id + suffix)).unlink(missing_ok=True)
+        if new_class and directory.is_dir() and not any(directory.iterdir()):
+            directory.rmdir()
+        raise
+
+
+def _add_sample(dataset_id, canonical, meta, label, sample_id, text, content):
     sample_dir = _dataset_path(dataset_id, resolve=not canonical) / 'samples' / label
     sample_dir.mkdir(parents=True, exist_ok=True)
     if meta['kind'] == 'image':
@@ -272,8 +307,8 @@ def remove_sample(dataset_id, sample_id, canonical=False):
         from .detection_data import remove_image
         return remove_image(meta['id'],sample_id)
     path = sample_path(dataset_id, sample_id, canonical)
-    path.unlink()
-    _touch(dataset_id, canonical)
+    with staged_removal(path):
+        _commit_revision(meta)
     return {'removed': sample_id}
 
 
@@ -358,15 +393,28 @@ def _voice_predict(model, content):
     return labels[0], float(scores[0])
 
 
+def _publish_model(project, model, model_root):
+    project.update(latest_model_id=model['id'], settings=model['settings'], updated_at=model['created_at'])
+    try:
+        _save_project(project)
+    except Exception:
+        # History is discovered by scanning model files, even for legacy projects.
+        (model_root / f'model-{model["id"]}.json').unlink(missing_ok=True)
+        if model['kind'] == 'detection' and re.fullmatch(r'[a-f0-9]{12}', model['id']):
+            artifacts = model_root / ('detector-' + model['id'])
+            if artifacts.is_dir() and not artifacts.is_symlink():
+                shutil.rmtree(artifacts)
+        raise
+    return model
+
+
 def train_dataset(dataset_id, settings=None, continue_training=False, progress=None):
     meta = _meta(dataset_id)
     project, model_root = _project(dataset_id)
     if meta['kind'] == 'detection':
         from .detection_training import train
         model = train(dataset_id,settings,continue_training,progress)
-        project.update(latest_model_id=model['id'],settings=model['settings'],updated_at=model['created_at'])
-        _save_project(project)
-        return model
+        return _publish_model(project, model, model_root)
     settings = learning.parameters(settings)
     root = _dataset_path(dataset_id) / 'samples'
     groups = dataset_samples(dataset_id)['classes']
@@ -399,11 +447,8 @@ def train_dataset(dataset_id, settings=None, continue_training=False, progress=N
                   'dataset_version': version,
                   'created_at': datetime.now(timezone.utc).isoformat(timespec='microseconds')})
     path = model_root / ('model-' + model['id'] + '.json')
-    path.write_text(json.dumps(model, ensure_ascii=False), encoding='utf-8')
-    project['latest_model_id'] = model['id']; project['settings'] = settings
-    project['updated_at'] = model['created_at']
-    _save_project(project)
-    return model
+    atomic_json(path, model)
+    return _publish_model(project, model, model_root)
 
 
 def get_model(model_id):
@@ -413,7 +458,7 @@ def get_model(model_id):
     for dataset in roots:
         path = dataset / f'model-{model_id}.json'
         if path.is_file():
-            model = json.loads(path.read_text(encoding='utf-8'))
+            model = _read_model(path)
             model.setdefault('labels', list(model.get('centroids', model.get('counts', model.get('audio_features', {})))))
             return model, path.parent
     raise ValueError('找不到训练模型。')
@@ -455,7 +500,7 @@ def deploy(model_id):
     model, _ = get_model(model_id)
     token = uuid.uuid4().hex[:10]
     share_file = WORK_ROOT / f'share-{token}.json'
-    share_file.write_text(json.dumps({'token': token, 'model_id': model_id}, ensure_ascii=False), encoding='utf-8')
+    atomic_json(share_file, {'token': token, 'model_id': model_id})
     return {'model_id': model_id, 'token': token, 'path': f'/share/{token}', 'labels': model.get('labels', [])}
 
 
@@ -464,6 +509,8 @@ def shared_model(token):
         raise ValueError('分享编号无效。')
     path = WORK_ROOT / f'share-{token}.json'
     if not path.is_file(): raise ValueError('分享链接不存在或已失效。')
-    ref = json.loads(path.read_text(encoding='utf-8'))
+    ref = read_record(path)
+    if not isinstance(ref.get('model_id'), str):
+        raise ValueError('分享链接不存在或已失效。')
     model, _ = get_model(ref['model_id'])
     return {'model_id': ref['model_id'], 'kind': model['kind'], 'labels': model.get('labels', []), 'sample_count': model.get('sample_count', 0)}

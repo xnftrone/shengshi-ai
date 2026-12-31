@@ -21,6 +21,11 @@ MODEL = 'DINOv2 Small · 本机CPU'
 # New preprocessing uses the whole image with square padding, never a hidden crop.
 FEATURE_VERSION = 'dinov2-fd949720-square224-v1'
 
+
+class FeatureUnavailable(RuntimeError):
+    """The local model could not produce a usable image embedding."""
+
+
 @contextmanager
 def database():
     root = work.DATA_ROOT / 'image_search'
@@ -86,26 +91,35 @@ def feature(content):
     square.paste(image,((224-image.width)//2,(224-image.height)//2))
     values=np.asarray(square,dtype=np.float32)/255
     values=(values-np.array([.485,.456,.406],dtype=np.float32))/np.array([.229,.224,.225],dtype=np.float32)
-    session=image_session('dinov2')
-    vector=np.asarray(session.run(None,{session.get_inputs()[0].name:values.transpose(2,0,1)[None]})[0][0],dtype=np.float32)
-    norm=float(np.linalg.norm(vector))
-    if vector.shape!=(384,) or not np.isfinite(vector).all() or norm<1e-8:
-        raise ValueError('图片特征提取失败，请重试。')
+    try:
+        session=image_session('dinov2')
+        outputs=session.run(None,{session.get_inputs()[0].name:values.transpose(2,0,1)[None]})
+        vector=np.asarray(outputs[0][0],dtype=np.float32)
+        norm=float(np.linalg.norm(vector))
+        if vector.shape!=(384,) or not np.isfinite(norm) or norm<1e-8:
+            raise ValueError('Invalid DINOv2 embedding')
+    except Exception as error:
+        raise FeatureUnavailable('图片特征提取失败，请检查本机图像模型后重试。') from error
     return vector/norm
+
+def stored_vector(row):
+    # A damaged cache entry should be rebuilt, never used to rank a query.
+    if row is None or not isinstance(row['vector'], bytes) or len(row['vector'])!=384*4:
+        return None
+    vector=np.frombuffer(row['vector'],dtype='<f4')
+    if abs(float(np.linalg.norm(vector))-1)<.01:
+        return vector
+    return None
 
 def cached(db, content):
     digest=hashlib.sha256(content).hexdigest()
     row=db.execute('SELECT vector FROM features WHERE digest=? AND version=?',(digest,FEATURE_VERSION)).fetchone()
-    if row:
-        vector=np.frombuffer(row['vector'],dtype='<f4') if len(row['vector'])==384*4 else np.array([])
-        if valid_vector(vector):
-            return vector.copy(),True
+    vector=stored_vector(row)
+    if vector is not None:
+        return vector.copy(),True
     vector=feature(content)
     db.execute('INSERT OR REPLACE INTO features VALUES(?,?,?)',(digest,FEATURE_VERSION,vector.astype('<f4').tobytes()))
     return vector,False
-
-def valid_vector(vector):
-    return vector.shape==(384,) and np.isfinite(vector).all() and abs(float(np.linalg.norm(vector))-1)<.01
 
 def create(name):
     name=str(name or '').strip()[:50]
@@ -161,7 +175,7 @@ def detail(source):
     with database() as db:
         known=set()
         for row in db.execute('SELECT digest,vector FROM features WHERE version=?',(FEATURE_VERSION,)):
-            if len(row['vector'])==384*4 and valid_vector(np.frombuffer(row['vector'],dtype='<f4')):
+            if stored_vector(row) is not None:
                 known.add(row['digest'])
     for item in items:
         if 'digest' not in item:
@@ -232,8 +246,8 @@ def search(source,query,top_k,expected_signature):
     with database() as db:
         for item in state['items']:
             row=db.execute('SELECT vector FROM features WHERE digest=? AND version=?',(item['digest'],FEATURE_VERSION)).fetchone()
-            vector=np.frombuffer(row['vector'],dtype='<f4')
-            if vector.shape!=(384,) or not np.isfinite(vector).all():raise ValueError('图库特征需要重建，请重新整理图库。')
+            vector=stored_vector(row)
+            if vector is None:raise ValueError('图库特征需要重建，请重新整理图库。')
             ranked.append({**{k:item[k] for k in ['id','name','url']},'score':round(float(np.clip(q@vector,-1,1)),4)})
     ranked.sort(key=lambda r:(-r['score'],r['id']))
     return {'source':source,'signature':state['signature'],'model':MODEL,'count':state['count'],'results':ranked[:top_k],

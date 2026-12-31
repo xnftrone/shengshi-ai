@@ -4,7 +4,7 @@ import json
 import logging
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
-from starlette.concurrency import run_in_threadpool
+from .backend_tasks import run_in_threadpool
 from . import course_four as lesson
 
 running=set()
@@ -50,16 +50,20 @@ def routes(lock):
         queue=asyncio.Queue();loop=asyncio.get_running_loop()
         def report(event):loop.call_soon_threadsafe(queue.put_nowait,event)
         async def worker():
-            async with lock:
-                try:
-                    result=await run_in_threadpool(lesson.train,project_id,experiment_id,slot,epochs,report)
-                    queue.put_nowait({'type':'complete','detail':result})
-                except ValueError as exc:queue.put_nowait({'type':'error','message':str(exc)})
-                except Exception:
-                    logging.exception('Lesson four training failed')
-                    queue.put_nowait({'type':'error','message':'训练未完成，请稍后刷新检查记录。'})
+            try:
+                result=await run_in_threadpool(lesson.train,project_id,experiment_id,slot,epochs,report)
+                queue.put_nowait({'type':'complete','detail':result})
+            except ValueError as exc:queue.put_nowait({'type':'error','message':str(exc)})
+            except Exception:
+                logging.exception('Lesson four training failed')
+                queue.put_nowait({'type':'error','message':'训练未完成，请稍后刷新检查记录。'})
+            finally:
+                lock.release()
+        # Reserve before sending headers. The worker keeps the slot even if
+        # the client disconnects without reading the first event.
+        await lock.acquire()
+        task=asyncio.create_task(worker());running.add(task);task.add_done_callback(running.discard)
         async def events():
-            task=asyncio.create_task(worker());running.add(task);task.add_done_callback(running.discard)
             while True:
                 try:event=await asyncio.wait_for(queue.get(),timeout=10)
                 except asyncio.TimeoutError:event={'type':'heartbeat'}
