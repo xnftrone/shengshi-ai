@@ -43,7 +43,7 @@
   {
    "id": "new",
    "title": "④ 新记录，继续沿用旧规则",
-   "code": "new = pd.DataFrame([[30, 24, \"教室\"], [np.nan, 25, \"露台\"], [80, 28, \"温室\"]], columns=features)\nnew[\"土壤湿度\"] = new[\"土壤湿度\"].fillna(mean_moisture)\nprint(preprocessor.transform(new))\nprint(\"没有标签，这里只准备输入，不训练分类模型或计算准确率。\")",
+   "code": "new = pd.DataFrame([[30, 24, \"教室\"], [np.nan, 25, \"露台\"], [80, 28, \"温室\"]], columns=features)\nnew_filled = new.fillna({\"土壤湿度\": mean_moisture})\nprint(preprocessor.transform(new_filled))\nprint(\"没有标签，这里只准备输入，不训练分类模型或计算准确率。\")",
    "requires": [
     "transform"
    ],
@@ -58,7 +58,7 @@
    "requires": [
     "new"
    ],
-   "explain": "SimpleImputer记住训练均值，后接缩放；与正文分开写的结果等价。原始train需重新从labelled取得，因为正文已填补。选学格不参与“运行主线四格”。",
+   "explain": "SimpleImputer记住训练均值，后接缩放。这里从labelled取出未填补的训练记录，再把保留缺失值的new交给流水线。把结果与④的手动填补结果对照。选学格不参与“运行主线四格”。",
    "task": "先运行默认代码，核对本格输出与正文计算，再阅读下方解释。",
    "chapter": 4,
    "optional": true

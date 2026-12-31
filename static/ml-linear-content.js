@@ -3,6 +3,7 @@
  "cells": [
   {
    "id": "data",
+   "requires": [],
    "title": "把5条记录放进Python",
    "chapter": 0,
    "task": "先直接运行。然后核对输出的页数与耗时是否和表格相同。",
@@ -11,14 +12,16 @@
   },
   {
    "id": "model",
+   "requires": ["data"],
    "title": "先写出自己的一条直线",
    "chapter": 1,
    "task": "先运行w=2、b=1。再把b改成3，重新运行本格，比较五个预测值；直线的移动可对照正文配图。",
    "explain": "w*x对每个页数乘w，再加b，得到五个预测。正文配图用于看直线，代码只核对数字；先运行数据格。",
-   "code": "# 依赖上面的数据格：x、y、np、plt\nw = 2.0\nb = 1.0\nprediction = w * x + b\nprint(\"预测耗时：\", prediction)"
+   "code": "# 依赖上面数据格中的页数 x\nw = 2.0\nb = 1.0\nprediction = w * x + b\nprint(\"预测耗时：\", prediction)"
   },
   {
    "id": "loss",
+   "requires": ["model"],
    "title": "把误差一步步变成MSE",
    "chapter": 2,
    "task": "运行本格，与上面的手算表核对。若刚才改过w或b，先重跑模型格，再跑本格。",
@@ -27,6 +30,7 @@
   },
   {
    "id": "slice",
+   "requires": [],
    "title": "用程序检查配方得到的损失函数",
    "chapter": 3,
    "task": "运行后看3条候选截距的损失，再对照曲线最低点。改数据以后，原来的配方只适用于原始5条记录。",
@@ -35,6 +39,7 @@
   },
   {
    "id": "fit",
+   "requires": ["data"],
    "title": "把最小二乘公式翻译成代码",
    "chapter": 5,
    "task": "按公式求解w、b，核对2.2、2.4和训练MSE=0.32；正文已解释推导与直线图。",
@@ -43,6 +48,7 @@
   },
   {
    "id": "library",
+   "requires": ["fit"],
    "title": "用scikit-learn核对自己的计算",
    "chapter": 5,
    "task": "先运行上面的公式实现，再运行本格，比较两组参数。这里没有替换你的手算，而是用另一种实现核对。",
@@ -51,6 +57,7 @@
   },
   {
    "id": "test",
+   "requires": ["fit"],
    "title": "先预测，再揭开预先留出的新记录",
    "chapter": 6,
    "task": "先在正文写下打印6页的预测与依据。再运行本格，区分训练MSE和本批新记录MSE。",
@@ -59,6 +66,7 @@
   },
   {
    "id": "outlier",
+   "requires": [],
    "title": "实验一：增加一条偏离很远的记录",
    "chapter": 6,
    "task": "先猜直线会不会被拉动。把extra_y由28改成18，分别运行，比较参数和原有5点的误差。",
@@ -68,6 +76,7 @@
   },
   {
    "id": "curve",
+   "requires": [],
    "title": "实验二：最佳直线也可能描述不好规律",
    "chapter": 6,
    "task": "观察弯曲数据与最佳直线的距离。思考：公式算错了，还是直线这种模型表达能力不够？",

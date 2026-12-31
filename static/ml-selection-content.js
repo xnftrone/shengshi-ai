@@ -18,8 +18,8 @@
     "data"
    ],
    "task": "直接运行，确认流程包含缩放和KNN；本格还没有训练。",
-   "explain": "StandardScaler用均值、标准差统一尺度，KNN再按距离找邻居。make_pipeline把两步连起来，交叉验证每轮都会重新拟合本轮的缩放规则，避免提前读到验证部分。",
-   "code": "model = make_pipeline(StandardScaler(), KNeighborsClassifier())\ncv = StratifiedKFold(n_splits=3, shuffle=True, random_state=19)\nprint(\"流程：缩放 → KNN；3折，每次60条训练、30条验证\")"
+   "explain": "StandardScaler用均值、标准差统一尺度，KNN再按距离找邻居。make_pipeline把两步连起来。cv.split给出每折的训练和验证行号，len统计条数。交叉验证每轮都会重新拟合本轮的缩放规则，避免提前读到验证部分。",
+   "code": "model = make_pipeline(StandardScaler(), KNeighborsClassifier())\ncv = StratifiedKFold(n_splits=3, shuffle=True, random_state=19)\nprint(\"流程：\", model)\nfor fold, (train_idx, valid_idx) in enumerate(cv.split(X_dev, y_dev), 1):\n    print(f\"第{fold}折：{len(train_idx)}条训练、{len(valid_idx)}条验证\")"
   },
   {
    "id": "select",

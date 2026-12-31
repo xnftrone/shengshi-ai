@@ -63,9 +63,9 @@
    "requires": [
     "data"
    ],
-   "task": "核对两种单位的旧分数都为1，梯度相差100倍；再核对训练标准化。",
+   "task": "核对两种单位的旧分数都为1，梯度相差100倍，分数变化相差10000倍；再核对训练标准化。",
    "explain": "x乘100时旧w除100，排除旧预测变化的干扰。std默认总体标准差；新8沿用训练μ/σ，而不是重新计算统计量。",
-   "code": "for factor in [1., 100.]:\n    x, w = 2 * factor, .5 / factor\n    s = w * x\n    g = (sigmoid(s) - 1) * x\n    print(\"尺度/旧分数/梯度/移动量：\", factor, s, g, -.01*g)\ntrain = np.array([2., 4., 6.])\nmu, sigma = train.mean(), train.std()\nprint(\"训练均值/标准差：\", mu, sigma)\nprint(\"标准化：\", (train-mu)/sigma)\nprint(\"新8沿用训练规则：\", (8-mu)/sigma)"
+   "code": "for factor in [1., 100.]:\n    x, w = 2 * factor, .5 / factor\n    s = w * x\n    g = (sigmoid(s) - 1) * x\n    print(\"尺度/旧分数/梯度/移动量/分数变化：\", factor, s, g, -.01*g, -.01*g*x)\ntrain = np.array([2., 4., 6.])\nmu, sigma = train.mean(), train.std()\nprint(\"训练均值/标准差：\", mu, sigma)\nprint(\"标准化：\", (train-mu)/sigma)\nprint(\"新8沿用训练规则：\", (8-mu)/sigma)"
   },
   {
    "id": "relu",

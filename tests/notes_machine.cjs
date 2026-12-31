@@ -109,6 +109,22 @@ async function linear(page) {
   await reason.fill('2 × 6 + 1');
   await page.click('[data-ml-action=note-save][data-note=prediction]');
   await predict.press('Control+Enter');
+  assert.equal(await busy(), 'false', '保存预测后还需先运行公式格');
+  assert.match(await page.innerText('#mlRunNotice-test'), /请先运行.*最小二乘/);
+
+  for (const id of ['data', 'model', 'loss', 'slice', 'fit']) {
+    await page.click('[data-ml-action=run][data-cell=' + id + ']');
+    await page.locator('#mlCellState-' + id).filter({hasText: '运行完成'}).waitFor();
+  }
+  assert.equal(await page.isVisible('#mlRunNotice-test'), false);
+  const model = page.locator('#mlCode-model');
+  await model.fill((await model.inputValue()).replace('b = 1.0', 'b = 3.0'));
+  await page.click('[data-ml-action=run][data-cell=loss]');
+  assert.match(await page.innerText('#mlRunNotice-loss'), /请先运行.*直线/);
+  assert.match(await page.innerText('#mlCellState-loss'), /已过期/);
+  assert.doesNotMatch(await page.innerText('#mlCellState-fit'), /已过期/);
+  assert.doesNotMatch(await page.innerText('#mlCellState-slice'), /已过期/);
+  await predict.press('Control+Enter');
   assert.equal(await busy(), 'true');
   await page.click('[data-ml-action=stop]');
   await reason.fill('2 × 6 + 2');
@@ -187,9 +203,11 @@ module.exports = async function check(browser, url) {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     page.setDefaultTimeout(10000);
-    // 保持运行状态，验证预测、快捷键和中止操作，不下载 Python 环境。
+    // 仅验证课堂交互。前置格立即完成，新记录格保持运行以便验证中止操作。
     await page.route('**/course-python-worker.js*', route => route.fulfill({
-      contentType: 'application/javascript', body: 'self.onmessage = () => {};'
+      contentType: 'application/javascript', body: `self.onmessage = ({data}) => {
+        if (!data.code.includes('test_prediction')) postMessage({type: 'complete', id: data.id});
+      };`
     }));
     await page.goto(url);
     await intro(page);

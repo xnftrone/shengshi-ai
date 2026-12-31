@@ -2,9 +2,9 @@ name: Supplementary lesson regression
 
 on:
   push:
-    paths: ['scripts/preview.py', 'static/**', 'tests/notes*', 'tests/course_*.cjs', '.github/workflows/notes.yml']
+    paths: ['scripts/preview.py', 'tools/download_course_python.py', 'static/**', 'tests/notes*', 'tests/course_*.cjs', '.github/workflows/notes.yml']
   pull_request:
-    paths: ['scripts/preview.py', 'static/**', 'tests/notes*', 'tests/course_*.cjs', '.github/workflows/notes.yml']
+    paths: ['scripts/preview.py', 'tools/download_course_python.py', 'static/**', 'tests/notes*', 'tests/course_*.cjs', '.github/workflows/notes.yml']
   workflow_dispatch:
 
 permissions:
@@ -64,3 +64,32 @@ jobs:
           python -m pip install --only-binary=:all: "numpy>=2,<3" "matplotlib>=3.9,<4" "pandas>=2.2,<4" "scikit-learn>=1.6,<2"
       - name: Run starter cells with CPython
         run: python -X utf8 -B tests/notes_examples.py
+  pyodide:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        series: [ml, nn, rl]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm install --prefix .local --ignore-scripts --no-audit --no-fund playwright@1.66.1
+      - uses: actions/cache@v5
+        with:
+          path: static/vendor/pyodide-0.27.7
+          key: course-pyodide-${{ hashFiles('tools/download_course_python.py') }}
+      - name: Verify the local runtime and install missing packages
+        run: python -B tools/download_course_python.py --python-only
+      - name: Check kernel failure, retry, output isolation and cancellation
+        if: matrix.series == 'ml'
+        run: python -B tests/notes_python.py runtime
+      - name: Run every starter cell through the lesson UI in Chrome
+        run: python -B tests/notes_python.py ${{ matrix.series }}

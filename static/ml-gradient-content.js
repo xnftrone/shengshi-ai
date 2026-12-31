@@ -12,7 +12,7 @@
   {
    "id": "data",
    "title": "① 数据、损失和两个梯度",
-   "code": "import numpy as np\nx = np.array([1, 2, 3, 4, 5], dtype=float)\ny = np.array([5, 7, 8, 11, 14], dtype=float)\ndef loss_gradient(w, b):\n    error = w*x+b-y\n    return np.mean(error**2), 2*np.mean(x*error), 2*np.mean(error)\nprint(\"损失 / gw / gb：\", loss_gradient(2, 1))",
+   "code": "import numpy as np\nx = np.array([1, 2, 3, 4, 5], dtype=float)\ny = np.array([5, 7, 8, 11, 14], dtype=float)\ndef loss_gradient(w, b):\n    error = w*x+b-y\n    return np.mean(error**2), 2*np.mean(x*error), 2*np.mean(error)\nloss, gw, gb = loss_gradient(2, 1)\nprint(\"损失 / gw / gb：\", loss, gw, gb)",
    "requires": [],
    "explain": "函数依次返回MSE、w的偏导数、b的偏导数。每个mean都用同一5条；平方求导带系数2。本格起点(2,1)得到4.4、−12.8、−4。",
    "task": "先运行默认代码，核对本格输出与正文计算，再阅读下方解释。",

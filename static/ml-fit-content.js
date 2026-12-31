@@ -32,11 +32,11 @@
   {
    "id": "more",
    "title": "③ 只增加记录，再比较",
-   "code": "train20 = np.vstack([base, extra])\nchosen = make_pipeline(PolynomialFeatures(2, include_bias=False), LinearRegression())\nchosen.fit((train20[:, :1]-5)/5, train20[:, 1])\nprint(\"2次、20条：验证MSE\", mean_squared_error(valid[:, 1], chosen.predict((valid[:, :1]-5)/5)))",
+   "code": "train20 = np.vstack([base, extra])\nchosen_degree = 2\nchosen = make_pipeline(PolynomialFeatures(chosen_degree, include_bias=False), LinearRegression())\nchosen.fit((train20[:, :1]-5)/5, train20[:, 1])\nprint(f\"{chosen_degree}次、{len(train20)}条：验证MSE\", mean_squared_error(valid[:, 1], chosen.predict((valid[:, :1]-5)/5)))",
    "requires": [
     "data"
    ],
-   "explain": "vstack把两批训练上下接起来。这里选2次作为已选定的示例，保持12条验证不变；chosen是最后测试使用的固定方案。若要研究9次，可把2改9，在查看测试前完成选择。",
+   "explain": "vstack把两批训练上下接起来。这里选2次作为已选定的示例，保持12条验证不变；chosen是最后测试使用的固定方案。若要研究9次，可把chosen_degree改成9，在查看测试前完成选择。",
    "task": "先运行默认代码，核对本格输出与正文计算，再阅读下方解释。",
    "chapter": 4
   },

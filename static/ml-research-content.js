@@ -17,9 +17,9 @@
    "requires": [
     "data"
    ],
-   "task": "直接运行。下面三行分别记录候选K、处理流程和验证方法。",
+   "task": "直接运行，核对候选K、处理流程和验证方法。",
    "explain": "K是邻居数；三个候选值在查看测试前确定。流程把缩放和KNN连起来，三折每轮重新学习缩放。这个格子只定义方法，还没有训练。",
-   "code": "candidates = [1, 3, 5]\nmodel = make_pipeline(StandardScaler(), KNeighborsClassifier())\ncv = StratifiedKFold(n_splits=3, shuffle=True, random_state=seed)"
+   "code": "candidates = [1, 3, 5]\nmodel = make_pipeline(StandardScaler(), KNeighborsClassifier())\ncv = StratifiedKFold(n_splits=3, shuffle=True, random_state=seed)\nprint(\"候选K：\", candidates)\nprint(\"处理流程：\", model)\nprint(\"验证方法：\", cv)"
   },
   {
    "id": "evaluate",

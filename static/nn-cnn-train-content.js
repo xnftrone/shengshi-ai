@@ -75,8 +75,8 @@
     "train"
    ],
    "task": "先看验证结果，决定好后单独运行本格一次。",
-   "explain": "保留被测参数副本和轮次，之后重跑此格只报告已验收，不再测试其他轮次。清空Python环境会开启全新练习。",
-   "code": "if not tested:\n    chosen, chosen_epoch = [a.copy() for a in best], best_epoch\n    test_loss, test_accuracy = measure(chosen, X_test, y_test)\n    tested = True\n    print(\"验收轮次 / 测试损失 / 准确率：\", chosen_epoch, test_loss, test_accuracy)\nelse:\n    print(\"已验收第\", chosen_epoch, \"轮；不重复用测试集挑选。\")"
+   "explain": "保留被测参数副本和轮次，之后重跑此格显示已保存的验收结果，不再测试其他轮次。清空Python环境会开启全新练习。",
+   "code": "if not tested:\n    chosen, chosen_epoch = [a.copy() for a in best], best_epoch\n    test_loss, test_accuracy = measure(chosen, X_test, y_test)\n    tested = True\nelse:\n    print(\"已验收第\", chosen_epoch, \"轮；不重复用测试集挑选。\")\nprint(\"验收轮次 / 测试损失 / 准确率：\", chosen_epoch, test_loss, test_accuracy)"
   }
  ],
  "reflection": {

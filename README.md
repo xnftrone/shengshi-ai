@@ -57,6 +57,25 @@ python scripts/preview.py
 
 打开[静态预览](http://127.0.0.1:8010/)。无需下载原包、模型或安装 Python 依赖。页面显示「静态预览 · 未连接推理与数据服务」时，仍可用浏览器模板预测手写数字、训练条纹分类器、计算注意力和下载观察记录。OCR、语音转写、文本和图像生成、工作坊训练等需要后端服务。原包中的样图、公式排版和课内 Python 依赖也需另备。
 
+### 在浏览器里运行讲义的 Python 代码
+
+已有便携包中的 `static/vendor/pyodide-0.27.7/` 时，可以直接使用静态预览。只有源码时，在仓库根目录联网运行一次下面的命令，下载约 60 MB 的运行环境和依赖。已有文件会先校验，只补齐缺失或损坏的文件。
+
+```powershell
+python tools/download_course_python.py --python-only
+```
+
+打开「拓展讲义」，在机器学习、神经网络或强化学习中任选一课，按顺序点击「运行本格」。首次运行需要加载本站资源。代码在浏览器中执行，停止后要从头运行以重建变量。最后三节强化学习课需要先完成页面上的训练或验证。
+
+开发者可安装 Chrome 和 Node.js 后执行以下回归测试。测试会启动临时预览站点，检查加载失败后重试、输出隔离、停止和重启，并逐格运行 60 课的 214 格代码。
+
+```powershell
+npm install --prefix .local --ignore-scripts --no-audit --no-fund playwright@1.66.1
+python -B tests/notes_python.py
+```
+
+只检查一个系列时，在最后一条命令后加 `ml`、`nn` 或 `rl`。加 `runtime` 可单独检查运行环境。
+
 ### 需要完整后端、样图、课内 Python、训练或本地推理（Windows x64）
 
 从 [Release 页面](https://github.com/xnftrone/shengshi-ai/releases/tag/portable-v1.86.43) 按需下载到仓库以外（不要选 GitHub 自动生成的 Source code；已经导入过 v1.86.43 的同学无需重下）：

@@ -54,7 +54,7 @@
    ],
    "task": "核对旧隐藏值、分数1、概率约0.731059与损失约0.313262。",
    "explain": "@是矩阵乘法，maximum执行ReLU，item取出1×1矩阵中的数。logaddexp的等价损失公式已在正文推导。",
-   "code": "z = W @ x + b\nh = np.maximum(0, z)\ns = (v @ h + c).item()\np = 1 / (1 + np.exp(-s))\nloss = np.logaddexp(0, s) - y * s\nprint(\"更新前概率与损失：\", round(p, 6), round(loss, 6))"
+   "code": "z = W @ x + b\nh = np.maximum(0, z)\ns = (v @ h + c).item()\np = 1 / (1 + np.exp(-s))\nloss = np.logaddexp(0, s) - y * s\nprint(\"更新前隐藏输出与分数：\", h.ravel(), s, \"\\n更新前概率与损失：\", round(p, 6), round(loss, 6))"
   },
   {
    "id": "gradient",
